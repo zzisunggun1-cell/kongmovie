@@ -520,11 +520,67 @@ ApplicationWindow {
                                         objectName: "blockList"
                                         anchors.fill: parent
                                         anchors.topMargin: Math.min(48, sheetViewport.topMarginPt) * sheetViewport.unitScale
-                                        anchors.bottomMargin: 24 * sheetViewport.unitScale
+                                        anchors.bottomMargin: 0
                                         clip: true
                                         model: backend.blockModel
                                         spacing: 0
                                         boundsBehavior: Flickable.StopAtBounds
+
+                                        // Breathing room below the final line so typing at the bottom
+                                        // of the script always scrolls comfortably into view.
+                                        footer: Item {
+                                            width: blockList.width
+                                            height: Math.round(blockList.height * 0.30)
+                                        }
+
+                                        NumberAnimation {
+                                            id: scrollAnim
+                                            target: blockList
+                                            property: "contentY"
+                                            duration: 120
+                                            easing.type: Easing.OutCubic
+                                        }
+
+                                        onMovementStarted: scrollAnim.stop()
+
+                                        Connections {
+                                            target: backend
+                                            function onFocusRequested() {
+                                                if (win.mode !== 0)
+                                                    return
+                                                const targetIdx = backend.focusRequestBlock
+                                                blockList.positionViewAtIndex(targetIdx, ListView.Contain)
+                                                Qt.callLater(() => {
+                                                    const rowItem = blockList.itemAtIndex(targetIdx)
+                                                    if (rowItem && typeof rowItem.focusEditor === "function")
+                                                        rowItem.focusEditor(backend.focusRequestCursor)
+                                                })
+                                            }
+                                        }
+
+                                        function ensureCursorVisible(editorItem, localY, localHeight) {
+                                            if (!editorItem || !editorItem.visible || height <= 0)
+                                                return
+                                            const pt = editorItem.mapToItem(blockList, 0, localY)
+                                            const topPad = 36 * sheetViewport.unitScale
+                                            const bottomPad = 64 * sheetViewport.unitScale
+                                            const maxScrollY = Math.max(originY, originY + contentHeight - height)
+                                            let targetY = contentY
+                                            if (pt.y + localHeight > height - bottomPad) {
+                                                targetY = contentY + (pt.y + localHeight - (height - bottomPad))
+                                            } else if (pt.y < topPad) {
+                                                targetY = contentY + (pt.y - topPad)
+                                            } else {
+                                                return
+                                            }
+                                            targetY = Math.max(originY, Math.min(maxScrollY, targetY))
+                                            if (Math.abs(targetY - contentY) < 1)
+                                                return
+                                            scrollAnim.stop()
+                                            scrollAnim.from = contentY
+                                            scrollAnim.to = targetY
+                                            scrollAnim.start()
+                                        }
 
                                         delegate: BlockRow {
                                             koreanMode: backend.format === 1
@@ -535,6 +591,10 @@ ApplicationWindow {
                                             mutedColor: win.mutedColor
                                             subtleBorder: win.dividerColor
                                             popupBg: theme.background
+                                            gapBg: theme.background
+                                            onEnsureVisible: (editorItem, localY, localHeight) => {
+                                                blockList.ensureCursorVisible(editorItem, localY, localHeight)
+                                            }
                                             onMoveFocusUp: (fromIdx) => {
                                                 backend.requestFocus(fromIdx - 1, -1)
                                             }

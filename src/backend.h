@@ -19,6 +19,8 @@ public:
         TypeKeyRole,
         TextRole,
         SceneNumberRole,
+        PageNumberRole,
+        StartsPageRole,
     };
 
     explicit BlockModel(QObject *parent = nullptr);
@@ -34,6 +36,7 @@ public:
     void insertBlock(int index, const Screenplay::Block &block);
     void removeBlock(int index);
     void moveBlockRange(int from, int count, int to);
+    void updatePagination(const QVector<int> &pageNumbers, const QVector<bool> &startsPage);
 
     int sceneNumberFor(int index) const;
     int nextSceneNumberBefore(int index) const;
@@ -43,6 +46,8 @@ private:
 
     QVector<Screenplay::Block> m_blocks;
     QVector<int> m_sceneNumbers;
+    QVector<int> m_pageNumbers;
+    QVector<bool> m_startsPage;
 };
 
 class Backend : public QObject {
@@ -172,6 +177,7 @@ public:
     Q_INVOKABLE void dismissSuggestions();
     Q_INVOKABLE void requestFocus(int blockIndex, int cursorPos = -1);
     Q_INVOKABLE void prepareEditorDocument(QObject *quickTextDoc) const;
+    Q_INVOKABLE QString lastFilePath() const;
 
     // Undo / Redo
     Q_INVOKABLE void undo();

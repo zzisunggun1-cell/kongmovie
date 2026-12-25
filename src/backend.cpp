@@ -40,6 +40,10 @@ QVariant BlockModel::data(const QModelIndex &index, int role) const {
         return block.text;
     case SceneNumberRole:
         return m_sceneNumbers.value(index.row(), 0);
+    case PageNumberRole:
+        return m_pageNumbers.value(index.row(), 1);
+    case StartsPageRole:
+        return m_startsPage.value(index.row(), false);
     default:
         return {};
     }
@@ -51,6 +55,8 @@ QHash<int, QByteArray> BlockModel::roleNames() const {
         {TypeKeyRole, "typeKey"},
         {TextRole, "text"},
         {SceneNumberRole, "sceneNumber"},
+        {PageNumberRole, "pageNumber"},
+        {StartsPageRole, "startsPage"},
     };
 }
 
@@ -59,6 +65,8 @@ void BlockModel::resetBlocks(const QVector<Screenplay::Block> &blocks) {
     m_blocks = blocks;
     if (m_blocks.isEmpty())
         m_blocks.push_back({Screenplay::BlockType::SceneHeading, QString()});
+    m_pageNumbers.fill(1, m_blocks.size());
+    m_startsPage.fill(false, m_blocks.size());
     recomputeSceneNumbers();
     endResetModel();
 }
@@ -91,6 +99,9 @@ void BlockModel::insertBlock(int index, const Screenplay::Block &block) {
     index = std::clamp(index, 0, static_cast<int>(m_blocks.size()));
     beginInsertRows(QModelIndex(), index, index);
     m_blocks.insert(index, block);
+    const int inheritedPage = (index > 0) ? m_pageNumbers.value(index - 1, 1) : 1;
+    m_pageNumbers.insert(index, inheritedPage);
+    m_startsPage.insert(index, false);
     recomputeSceneNumbers();
     endInsertRows();
     if (block.type == Screenplay::BlockType::SceneHeading && index + 1 < m_blocks.size())
@@ -103,6 +114,10 @@ void BlockModel::removeBlock(int index) {
     const bool wasScene = m_blocks[index].type == Screenplay::BlockType::SceneHeading;
     beginRemoveRows(QModelIndex(), index, index);
     m_blocks.removeAt(index);
+    if (index < m_pageNumbers.size())
+        m_pageNumbers.removeAt(index);
+    if (index < m_startsPage.size())
+        m_startsPage.removeAt(index);
     recomputeSceneNumbers();
     endRemoveRows();
     if (wasScene && !m_blocks.isEmpty())
@@ -120,8 +135,28 @@ void BlockModel::moveBlockRange(int from, int count, int to) {
     int dest = to > from ? to - count : to;
     for (int i = 0; i < slice.size(); ++i)
         m_blocks.insert(dest + i, slice[i]);
+    m_pageNumbers.fill(1, m_blocks.size());
+    m_startsPage.fill(false, m_blocks.size());
     recomputeSceneNumbers();
     endResetModel();
+}
+
+void BlockModel::updatePagination(const QVector<int> &pageNumbers, const QVector<bool> &startsPage) {
+    const int n = m_blocks.size();
+    if (pageNumbers.size() != n || startsPage.size() != n)
+        return;
+    if (m_pageNumbers.size() != n)
+        m_pageNumbers.fill(1, n);
+    if (m_startsPage.size() != n)
+        m_startsPage.fill(false, n);
+    for (int i = 0; i < n; ++i) {
+        if (m_pageNumbers[i] != pageNumbers[i] || m_startsPage[i] != startsPage[i]) {
+            m_pageNumbers[i] = pageNumbers[i];
+            m_startsPage[i] = startsPage[i];
+            const QModelIndex idx = this->index(i);
+            emit dataChanged(idx, idx, {PageNumberRole, StartsPageRole});
+        }
+    }
 }
 
 int BlockModel::sceneNumberFor(int index) const {
@@ -288,6 +323,11 @@ void Backend::prepareEditorDocument(QObject *quickTextDoc) const {
     }
 }
 
+QString Backend::lastFilePath() const {
+    QSettings settings("kongmovie", "kongmovie");
+    return settings.value("lastFilePath").toString();
+}
+
 void Backend::increaseFontSize() {
     setFontSize(fontSize() + 1);
 }
@@ -375,6 +415,10 @@ bool Backend::loadFromFile(const QString &path) {
     m_doc = Screenplay::parseFountain(text, m_defaultFormat);
     m_model.resetBlocks(m_doc.blocks);
     m_filePath = QFileInfo(path).absoluteFilePath();
+    {
+        QSettings settings("kongmovie", "kongmovie");
+        settings.setValue("lastFilePath", m_filePath);
+    }
     m_savedFountain = Screenplay::toFountain(m_doc);
     m_undoStack.clear();
     m_redoStack.clear();
@@ -415,6 +459,10 @@ bool Backend::saveToFile(const QString &path) {
     }
 
     m_filePath = QFileInfo(path).absoluteFilePath();
+    {
+        QSettings settings("kongmovie", "kongmovie");
+        settings.setValue("lastFilePath", m_filePath);
+    }
     m_savedFountain = content;
     emit fileChanged();
     updateDirty();
@@ -510,6 +558,7 @@ void Backend::updateBlockText(int index, const QString &text) {
     if (index < 0 || index >= blocks.size() || blocks[index].text == text)
         return;
 
+    const QString prevText = blocks[index].text;
     pushUndoSnapshot(true, index);
     m_model.setBlockText(index, text);
 
@@ -517,6 +566,13 @@ void Backend::updateBlockText(int index, const QString &text) {
     // it to a SceneHeading seamlessly.
     if (blocks[index].type == Screenplay::BlockType::Action && Screenplay::looksLikeSceneHeading(text)) {
         m_model.setBlockType(index, Screenplay::BlockType::SceneHeading);
+        emit activeBlockChanged();
+    } else if (blocks[index].type == Screenplay::BlockType::Dialogue
+               && prevText.trimmed().isEmpty()
+               && text.trimmed().startsWith('(')) {
+        // Smart auto-detection (Final Draft style): typing '(' at the start of
+        // an empty Dialogue block switches it naturally to Parenthetical.
+        m_model.setBlockType(index, Screenplay::BlockType::Parenthetical);
         emit activeBlockChanged();
     }
 
@@ -780,6 +836,25 @@ void Backend::syncDocumentFromModel() {
 void Backend::rebuildDerivedState() {
     syncDocumentFromModel();
     m_paginated = ScreenplayPrinter::paginate(m_doc, fontSize());
+
+    // Push per-block page numbers and page-break flags to the editor model so
+    // page dividers stay live and match Print Preview / PDF export 1:1.
+    const int n = m_doc.blocks.size();
+    QVector<int> pageNums(n, 1);
+    QVector<bool> startsPage(n, false);
+    int currentPage = 1;
+    int lastMarkedPage = 1;
+    for (int i = 0; i < n; ++i) {
+        if (m_paginated.blockToPage.contains(i)) {
+            currentPage = m_paginated.blockToPage.value(i);
+            if (currentPage > lastMarkedPage) {
+                startsPage[i] = true;
+                lastMarkedPage = currentPage;
+            }
+        }
+        pageNums[i] = currentPage;
+    }
+    m_model.updatePagination(pageNums, startsPage);
 
     QVariantList sceneList;
     int num = 0;

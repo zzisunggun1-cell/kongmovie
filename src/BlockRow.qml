@@ -11,6 +11,8 @@ Item {
     required property string typeKey
     required property string text
     required property int sceneNumber
+    required property int pageNumber
+    required property bool startsPage
 
     property bool koreanMode: false
     property real unitScale: 2.0
@@ -25,11 +27,16 @@ Item {
     property color mutedColor: theme.colors.muted || (theme.light ? "#666666" : "#8f8f99")
     property color subtleBorder: theme.colors.selection || (theme.light ? "#dcdcdc" : "#323238")
     property color popupBg: theme.background
+    property color gapBg: theme.background
     property bool isActive: backend.activeBlock === index
     property int suggestionIndex: 0
     property bool suggestionPicked: false
     property bool suggestionsDismissed: false
     property bool syncingText: false
+
+    readonly property bool showPageBreak: startsPage && pageNumber >= 2
+    readonly property real pageBreakHeight: showPageBreak ? (52 * unitScale) : 0
+    onShowPageBreakChanged: row.scrollCursorIntoView()
 
     readonly property bool showSuggestions: isActive && !suggestionsDismissed
                                             && (blockType === 0 || blockType === 2)
@@ -37,7 +44,7 @@ Item {
                                             && editor.activeFocus
 
     readonly property real topSpace: {
-        if (index === 0) return 0
+        if (index === 0 || showPageBreak) return 0
         if (blockType === 3 || blockType === 4) {
             if (!koreanMode) return 0
         }
@@ -80,9 +87,30 @@ Item {
 
     signal moveFocusUp(int fromIndex)
     signal moveFocusDown(int fromIndex)
+    signal ensureVisible(Item editorItem, real localY, real localHeight)
+
+    function focusEditor(cursorPos) {
+        editor.forceActiveFocus()
+        if (cursorPos < 0 || cursorPos > editor.text.length)
+            editor.cursorPosition = editor.text.length
+        else
+            editor.cursorPosition = cursorPos
+        row.scrollCursorIntoView()
+    }
+
+    function scrollCursorIntoView() {
+        if (!editor.activeFocus)
+            return
+        Qt.callLater(() => {
+            if (!editor.activeFocus)
+                return
+            const cr = editor.cursorRectangle
+            row.ensureVisible(editor, cr.y, Math.max(cr.height, editor.font.pixelSize))
+        })
+    }
 
     width: ListView.view ? ListView.view.width : (612 * unitScale)
-    implicitHeight: contentCol.implicitHeight + topSpace
+    implicitHeight: pageBreakHeight + contentCol.implicitHeight + topSpace
     z: showSuggestions ? 20 : (isActive ? 5 : 1)
 
     onTextChanged: {
@@ -104,22 +132,68 @@ Item {
 
     Connections {
         target: backend
-        function onFocusRequested() {
-            if (backend.focusRequestBlock === row.index) {
-                editor.forceActiveFocus()
-                const pos = backend.focusRequestCursor
-                if (pos < 0 || pos > editor.text.length)
-                    editor.cursorPosition = editor.text.length
-                else
-                    editor.cursorPosition = pos
-                if (row.ListView.view)
-                    row.ListView.view.positionViewAtIndex(row.index, ListView.Contain)
-            }
-        }
         function onSuggestionsChanged() {
             row.suggestionIndex = 0
             row.suggestionPicked = false
             row.suggestionsDismissed = false
+        }
+    }
+
+    // Visual page break separating consecutive screenplay pages in the editor.
+    Item {
+        id: pageBreakBand
+        objectName: "pageBreak_" + row.index
+        visible: row.showPageBreak
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.top: parent.top
+        height: row.pageBreakHeight
+
+        // Recessed gap matching the surrounding canvas so pages read as distinct sheets.
+        Rectangle {
+            id: gapStrip
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.top: parent.top
+            anchors.topMargin: 10 * row.unitScale
+            height: 18 * row.uiScale
+            color: row.gapBg
+
+            Rectangle {
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.top: parent.top
+                height: Math.max(1, 1 * row.uiScale)
+                color: row.subtleBorder
+            }
+            Rectangle {
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.bottom: parent.bottom
+                height: Math.max(1, 1 * row.uiScale)
+                color: row.subtleBorder
+            }
+
+            Label {
+                anchors.centerIn: parent
+                text: qsTr("Page %1").arg(Number(row.pageNumber).toLocaleString(Qt.locale(), 'f', 0))
+                font.pixelSize: Math.round(10 * row.uiScale)
+                font.bold: true
+                color: row.mutedColor
+            }
+        }
+
+        // Standard top-right page number for pages 2+, aligned to the body margin.
+        Label {
+            anchors.top: gapStrip.bottom
+            anchors.topMargin: 8 * row.unitScale
+            anchors.right: parent.right
+            anchors.rightMargin: row.pageRightMarginPt * row.unitScale
+            text: Number(row.pageNumber).toLocaleString(Qt.locale(), 'f', 0) + "."
+            font.family: backend.fontFamily
+            font.pixelSize: Math.max(10, Math.round(backend.fontSize * row.unitScale))
+            font.hintingPreference: Font.PreferNoHinting
+            color: row.mutedColor
         }
     }
 
@@ -128,7 +202,7 @@ Item {
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.top: parent.top
-        anchors.topMargin: row.topSpace
+        anchors.topMargin: row.pageBreakHeight + row.topSpace
 
         Rectangle {
             id: blockFrame
@@ -235,8 +309,20 @@ Item {
                 }
 
                 onActiveFocusChanged: {
-                    if (activeFocus)
+                    if (activeFocus) {
                         backend.activeBlock = row.index
+                        row.scrollCursorIntoView()
+                    }
+                }
+
+                onCursorRectangleChanged: {
+                    if (activeFocus)
+                        row.scrollCursorIntoView()
+                }
+
+                onImplicitHeightChanged: {
+                    if (activeFocus)
+                        row.scrollCursorIntoView()
                 }
 
                 onTextChanged: {

@@ -214,6 +214,116 @@ private slots:
         QCOMPARE(backend.fontSize(), 10);
     }
 
+    void dialogueTypingParenSwitchesToParenthetical() {
+        FakeFilePicker picker;
+        Backend backend(&picker, Screenplay::FormatStyle::Hollywood);
+        backend.updateBlockText(0, "INT. CAFE - DAY");
+        backend.handleEnter(0, 15, "INT. CAFE - DAY");
+        backend.setBlockType(1, static_cast<int>(Screenplay::BlockType::Character));
+        backend.updateBlockText(1, "MINJI");
+        backend.handleEnter(1, 5, "MINJI");
+        QCOMPARE(backend.activeBlock(), 2);
+        QCOMPARE(backend.activeBlockType(), static_cast<int>(Screenplay::BlockType::Dialogue));
+
+        // Typing '(' at the start of an empty Dialogue block converts to Parenthetical.
+        backend.updateBlockText(2, "(");
+        QCOMPARE(backend.activeBlockType(), static_cast<int>(Screenplay::BlockType::Parenthetical));
+        QCOMPARE(backend.blockModel()->data(backend.blockModel()->index(2), BlockModel::TextRole).toString(),
+                 QString("("));
+
+        // Editing an existing Dialogue block to contain '(' keeps it as Dialogue.
+        backend.setBlockType(2, static_cast<int>(Screenplay::BlockType::Dialogue));
+        backend.updateBlockText(2, "Hello (softly)");
+        QCOMPARE(backend.activeBlockType(), static_cast<int>(Screenplay::BlockType::Dialogue));
+    }
+
+    void remembersAndResumesLastFile() {
+        QTemporaryDir dir;
+        const QString fileA = dir.filePath("a.fountain");
+        const QString fileB = dir.filePath("b.fountain");
+        QVERIFY(write(fileA, "INT. ROOM A - DAY\n\nFirst.\n"));
+        QVERIFY(write(fileB, "INT. ROOM B - NIGHT\n\nSecond.\n"));
+
+        FakeFilePicker picker;
+        Backend backend(&picker, Screenplay::FormatStyle::Hollywood);
+        QVERIFY(backend.saveToFile(fileA));
+        QCOMPARE(backend.lastFilePath(), QFileInfo(fileA).absoluteFilePath());
+
+        QVERIFY(backend.loadFromFile(fileB));
+        QCOMPARE(backend.lastFilePath(), QFileInfo(fileB).absoluteFilePath());
+
+        // Starting a fresh unsaved document preserves the last real file path.
+        backend.newDocument();
+        QCOMPARE(backend.lastFilePath(), QFileInfo(fileB).absoluteFilePath());
+    }
+
+    void blockModelExposesPageBreaksAndAutoScrolls() {
+        QTemporaryDir dir;
+        Translator translator(dir.path() + "/language");
+        QCoreApplication::installTranslator(&translator);
+        Theme theme(dir.path());
+        FakeFilePicker picker;
+
+        QString script = "Format: hollywood\n\n";
+        for (int i = 1; i <= 35; ++i) {
+            script += QString("INT. LOCATION %1 - DAY\n\n"
+                              "Rain pours steadily across the concrete platform while passengers hurry "
+                              "past the glowing departure board toward the last express train.\n\n")
+                          .arg(i);
+        }
+        const QString path = dir.filePath("long.fountain");
+        QVERIFY(write(path, script.toUtf8()));
+
+        Backend backend(&picker, Screenplay::FormatStyle::Hollywood);
+        QVERIFY(backend.loadFromFile(path));
+        QVERIFY(backend.pageCount() >= 2);
+
+        int breakRow = -1;
+        for (int i = 0; i < backend.blockModel()->rowCount(); ++i) {
+            const QModelIndex idx = backend.blockModel()->index(i);
+            const int pg = backend.blockModel()->data(idx, BlockModel::PageNumberRole).toInt();
+            const bool starts = backend.blockModel()->data(idx, BlockModel::StartsPageRole).toBool();
+            if (starts && pg == 2) {
+                breakRow = i;
+                break;
+            }
+        }
+        QVERIFY2(breakRow > 0, "Expected a block marked as starting page 2");
+
+        QQmlApplicationEngine engine;
+        QStringList warnings;
+        connect(&engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errors) {
+            for (const auto &error : errors)
+                warnings << error.toString();
+        });
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.load(QUrl("qrc:/Main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+
+        auto *blockList = item(window->contentItem(), "blockList");
+        QVERIFY(blockList);
+
+        // Jump to the final block and verify the list scrolls down automatically.
+        const int lastRow = backend.blockModel()->rowCount() - 1;
+        backend.requestFocus(lastRow, -1);
+        QTRY_VERIFY_WITH_TIMEOUT(blockList->property("contentY").toReal() > 100.0, 2000);
+
+        QQuickItem *lastEditor = nullptr;
+        QTRY_VERIFY((lastEditor = item(window->contentItem(), QString("editor_%1").arg(lastRow))) != nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT([&]() {
+            const QPointF p = lastEditor->mapToItem(blockList, QPointF(0, 0));
+            return p.y() >= 0.0 && p.y() + lastEditor->height() <= blockList->height();
+        }(), 2000);
+
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
+        QCoreApplication::removeTranslator(&translator);
+    }
+
     void editorLineBreaksMatchPreviewExactly() {
         QTemporaryDir dir;
         Translator translator(dir.path() + "/language");

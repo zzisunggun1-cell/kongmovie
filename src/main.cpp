@@ -80,8 +80,13 @@ int main(int argc, char *argv[]) {
     QObject::connect(&translator, &Translator::changed, &backend, &Backend::refreshTranslations);
 
     const QStringList args = parser.positionalArguments();
-    if (!args.isEmpty() && QFileInfo::exists(args.first()))
+    if (!args.isEmpty() && QFileInfo::exists(args.first())) {
         backend.loadFromFile(args.first());
+    } else if (!parser.isSet(exportPdfOption)) {
+        const QString last = backend.lastFilePath();
+        if (!last.isEmpty() && QFileInfo::exists(last))
+            backend.loadFromFile(last);
+    }
 
     if (parser.isSet(exportPdfOption)) {
         if (args.isEmpty() || !QFileInfo::exists(args.first())) {
