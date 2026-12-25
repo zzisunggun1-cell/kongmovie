@@ -55,7 +55,9 @@ class Backend : public QObject {
     Q_PROPERTY(int activeSceneIndex READ activeSceneIndex NOTIFY activeBlockChanged)
     Q_PROPERTY(int format READ format WRITE setFormat NOTIFY formatChanged)
     Q_PROPERTY(int fontSize READ fontSize WRITE setFontSize NOTIFY fontSizeChanged)
-    Q_PROPERTY(int editorFontSize READ editorFontSize NOTIFY fontSizeChanged)
+    Q_PROPERTY(QString fontFamily READ fontFamily NOTIFY formatChanged)
+    Q_PROPERTY(QVariantMap pageMetrics READ pageMetrics NOTIFY layoutMetricsChanged)
+    Q_PROPERTY(QVariantList blockBoxes READ blockBoxes NOTIFY layoutMetricsChanged)
     Q_PROPERTY(bool dirty READ dirty NOTIFY dirtyChanged)
     Q_PROPERTY(QString filePath READ filePath NOTIFY fileChanged)
     Q_PROPERTY(QString fileName READ fileName NOTIFY fileChanged)
@@ -102,9 +104,11 @@ public:
     int activeSceneIndex() const;
     int format() const { return static_cast<int>(m_doc.format); }
     void setFormat(int format);
-    int fontSize() const { return m_fontSize; }
+    int fontSize() const;
     void setFontSize(int pt);
-    int editorFontSize() const;
+    QString fontFamily() const;
+    QVariantMap pageMetrics() const;
+    QVariantList blockBoxes() const;
     bool dirty() const { return m_dirty; }
     QString filePath() const { return m_filePath; }
     QString fileName() const;
@@ -167,6 +171,7 @@ public:
     Q_INVOKABLE void applySuggestion(int index, const QString &suggestion);
     Q_INVOKABLE void dismissSuggestions();
     Q_INVOKABLE void requestFocus(int blockIndex, int cursorPos = -1);
+    Q_INVOKABLE void prepareEditorDocument(QObject *quickTextDoc) const;
 
     // Undo / Redo
     Q_INVOKABLE void undo();
@@ -177,6 +182,7 @@ signals:
     void activeBlockChanged();
     void formatChanged();
     void fontSizeChanged();
+    void layoutMetricsChanged();
     void dirtyChanged();
     void fileChanged();
     void undoStateChanged();
@@ -219,7 +225,8 @@ private:
     QString m_savedFountain;
     bool m_dirty = false;
     int m_activeBlock = 0;
-    int m_fontSize = 10;
+    int m_fontSizeHollywood = 12;
+    int m_fontSizeKorean = 10;
 
     QVector<Screenplay::Document> m_undoStack;
     QVector<Screenplay::Document> m_redoStack;

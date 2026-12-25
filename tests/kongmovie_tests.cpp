@@ -9,9 +9,14 @@
 #include <QQmlEngine>
 #include <QQuickItem>
 #include <QQuickStyle>
+#include <QQuickTextDocument>
 #include <QQuickWindow>
 #include <QRegularExpression>
+#include <QStandardPaths>
 #include <QTemporaryDir>
+#include <QTextBlock>
+#include <QTextDocument>
+#include <QTextLayout>
 #include <QtTest>
 
 #include "backend.h"
@@ -178,8 +183,154 @@ class KongMovieTests : public QObject {
 
 private slots:
     void initTestCase() {
+        QStandardPaths::setTestModeEnabled(true);
         QQuickStyle::setStyle("Material");
         qmlRegisterType<ScreenplayPagePreview>("KongMovie", 1, 0, "ScreenplayPagePreview");
+    }
+
+    void defaultFontSizesFollowFormat() {
+        QTemporaryDir cfgDir;
+        Q_UNUSED(cfgDir);
+        FakeFilePicker picker;
+        Backend backend(&picker, Screenplay::FormatStyle::Hollywood);
+        QCOMPARE(backend.fontSize(), 12);
+
+        backend.setFormat(static_cast<int>(Screenplay::FormatStyle::Korean));
+        QCOMPARE(backend.fontSize(), 10);
+
+        backend.setFontSize(13);
+        QCOMPARE(backend.fontSize(), 13);
+
+        backend.setFormat(static_cast<int>(Screenplay::FormatStyle::Hollywood));
+        QCOMPARE(backend.fontSize(), 12);
+
+        backend.setFontSize(14);
+        backend.resetFontSize();
+        QCOMPARE(backend.fontSize(), 12);
+
+        backend.setFormat(static_cast<int>(Screenplay::FormatStyle::Korean));
+        QCOMPARE(backend.fontSize(), 13);
+        backend.resetFontSize();
+        QCOMPARE(backend.fontSize(), 10);
+    }
+
+    void editorLineBreaksMatchPreviewExactly() {
+        QTemporaryDir dir;
+        Translator translator(dir.path() + "/language");
+        QCoreApplication::installTranslator(&translator);
+        Theme theme(dir.path());
+        FakeFilePicker picker;
+
+        const QString samplePath = dir.filePath("wrap.fountain");
+        QVERIFY(write(samplePath,
+                      "Format: hollywood\n\n"
+                      "INT. VERY LONG SUBTERRANEAN TRANSIT PLATFORM AT MIDNIGHT - CONTINUOUS\n\n"
+                      "Rain pours through the broken skylight and pools along the yellow warning "
+                      "tiles while a distant announcer repeats the final departure warning over "
+                      "the crackling speaker system.\n\n"
+                      "DETECTIVE MARCUS REYNOLDS\n"
+                      "(rubbing his temples, exhausted)\n"
+                      "I have walked through forty-two different stations tonight looking for that "
+                      "blue canvas bag, and you are telling me someone already put it on the last "
+                      "express train heading south?\n\n"
+                      "CUT TO:\n"));
+
+        Backend backend(&picker, Screenplay::FormatStyle::Hollywood);
+        QVERIFY(backend.loadFromFile(samplePath));
+        backend.resetFontSize();
+        QCOMPARE(backend.fontSize(), 12);
+
+        QQmlApplicationEngine engine;
+        QStringList warnings;
+        connect(&engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errors) {
+            for (const auto &error : errors)
+                warnings << error.toString();
+        });
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.load(QUrl("qrc:/Main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        QTest::qWait(100);
+
+        auto editorLines = [](QQuickItem *editor) -> QStringList {
+            auto *qtd = editor->property("textDocument").value<QQuickTextDocument *>();
+            if (!qtd || !qtd->textDocument())
+                return {};
+            QStringList out;
+            for (QTextBlock blk = qtd->textDocument()->begin(); blk.isValid(); blk = blk.next()) {
+                QTextLayout *layout = blk.layout();
+                if (!layout || layout->lineCount() == 0) {
+                    out << blk.text();
+                    continue;
+                }
+                for (int i = 0; i < layout->lineCount(); ++i) {
+                    const QTextLine line = layout->lineAt(i);
+                    out << blk.text().mid(line.textStart(), line.textLength());
+                }
+            }
+            return out;
+        };
+
+        auto checkAllVisibleBlocks = [&](Screenplay::FormatStyle fmt) {
+            const auto &blocks = backend.document().blocks;
+            for (int i = 0; i < blocks.size(); ++i) {
+                auto *ed = item(window->contentItem(), QString("editor_%1").arg(i));
+                QVERIFY2(ed, qPrintable(QString("Missing editor_%1").arg(i)));
+                const auto box = ScreenplayPrinter::blockBoxFor(fmt, blocks[i].type, backend.fontSize());
+                const QString printerText = (fmt == Screenplay::FormatStyle::Hollywood
+                                             && (blocks[i].type == Screenplay::BlockType::SceneHeading
+                                                 || blocks[i].type == Screenplay::BlockType::Character
+                                                 || blocks[i].type == Screenplay::BlockType::Transition))
+                                                ? blocks[i].text.toUpper()
+                                                : blocks[i].text;
+                const QFont f = ScreenplayPrinter::resolveFont(fmt, box.fontPt, box.bold, box.italic);
+                const QStringList expected = ScreenplayPrinter::wrappedLines(printerText, f, box.widthPt, box.align);
+                QStringList actual = editorLines(ed);
+                if (box.uppercase) {
+                    for (QString &s : actual)
+                        s = s.toUpper();
+                }
+                if (actual != expected) {
+                    const QFont edFont = ed->property("font").value<QFont>();
+                    auto *qtd = ed->property("textDocument").value<QQuickTextDocument *>();
+                    qWarning() << "BLOCK" << i << "fmt" << static_cast<int>(fmt)
+                               << "ed.width=" << ed->width()
+                               << "doc.textWidth=" << (qtd && qtd->textDocument() ? qtd->textDocument()->textWidth() : -1)
+                               << "doc.margin=" << (qtd && qtd->textDocument() ? qtd->textDocument()->documentMargin() : -1)
+                               << "ed.font=" << edFont.family() << "px=" << edFont.pixelSize() << "pt=" << edFont.pointSizeF()
+                               << "hint=" << edFont.hintingPreference()
+                               << "exp.font=" << f.family() << "px=" << f.pixelSize() << "pt=" << f.pointSizeF()
+                               << "box.widthPt=" << box.widthPt
+                               << "fm.ed=" << QFontMetricsF(edFont).horizontalAdvance('M')
+                               << "fm.exp=" << QFontMetricsF(f).horizontalAdvance('M');
+                }
+                QCOMPARE(actual, expected);
+            }
+        };
+
+        checkAllVisibleBlocks(Screenplay::FormatStyle::Hollywood);
+
+        // Now verify Korean format line wrapping parity too.
+        const QString koPath = dir.filePath("wrap_ko.fountain");
+        QVERIFY(write(koPath,
+                      "Format: korean\n\n"
+                      "S#1. 늦은 밤 비 내리는 시외버스 터미널 대합실 전경과 창밖 도로 (밤)\n\n"
+                      "텅 빈 대합실 형광등이 깜빡거린다. 민수가 낡은 가죽 가방을 벤치 위에 올려놓고 한참 동안 출발 안내 전광판을 말없이 바라본다.\n\n"
+                      "@민수\n"
+                      "(잠시 숨을 고르며 조용하고 낮게)\n"
+                      "어제까지만 해도 정말 괜찮을 거라고 생각했는데, 막상 이 시간에 여기 혼자 앉아 있으니까 이제는 어디로 가야 할지 전혀 모르겠어.\n"));
+        QVERIFY(backend.loadFromFile(koPath));
+        backend.resetFontSize();
+        QCOMPARE(backend.fontSize(), 10);
+        QTest::qWait(100);
+        checkAllVisibleBlocks(Screenplay::FormatStyle::Korean);
+
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
+        QCoreApplication::removeTranslator(&translator);
     }
 
     void fountainRoundTripsHollywood() {
@@ -677,6 +828,7 @@ private slots:
         QTest::keyClick(window, Qt::Key_Equal, Qt::ControlModifier);
         QCOMPARE(backend.fontSize(), initialPt + 1);
         QTest::keyClick(window, Qt::Key_0, Qt::ControlModifier);
+        // Active format at this point is Korean (toggled above with Ctrl+Shift+F).
         QCOMPARE(backend.fontSize(), 10);
 
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));

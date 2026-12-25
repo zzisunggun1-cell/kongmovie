@@ -4,8 +4,10 @@
 #include <QDateTime>
 #include <QFile>
 #include <QFileInfo>
+#include <QQuickTextDocument>
 #include <QSaveFile>
 #include <QSettings>
+#include <QTextDocument>
 #include <QVariantMap>
 #include <algorithm>
 #include <cmath>
@@ -13,7 +15,8 @@
 namespace {
 constexpr int kMaxUndoSnapshots = 100;
 constexpr qint64 kUndoCoalesceMs = 900;
-constexpr int kDefaultFontPt = 10;
+constexpr int kDefaultHollywoodFontPt = 12;
+constexpr int kDefaultKoreanFontPt = 10;
 constexpr int kMinFontPt = 7;
 constexpr int kMaxFontPt = 18;
 } // namespace
@@ -149,7 +152,10 @@ void BlockModel::recomputeSceneNumbers() {
 Backend::Backend(FilePicker *picker, Screenplay::FormatStyle defaultFormat, QObject *parent)
     : QObject(parent), m_picker(picker ? picker : new PortalFilePicker(this)), m_defaultFormat(defaultFormat) {
     QSettings settings("kongmovie", "kongmovie");
-    m_fontSize = std::clamp(settings.value("fontSize", kDefaultFontPt).toInt(), kMinFontPt, kMaxFontPt);
+    m_fontSizeHollywood = std::clamp(
+        settings.value("fontSizeHollywood", kDefaultHollywoodFontPt).toInt(), kMinFontPt, kMaxFontPt);
+    m_fontSizeKorean = std::clamp(
+        settings.value("fontSizeKorean", kDefaultKoreanFontPt).toInt(), kMinFontPt, kMaxFontPt);
 
     m_statusClearTimer.setSingleShot(true);
     m_statusClearTimer.setInterval(4500);
@@ -199,10 +205,14 @@ void Backend::setFormat(int format) {
                         : Screenplay::FormatStyle::Hollywood;
     if (m_doc.format == next)
         return;
+    const int prevFont = fontSize();
     pushUndoSnapshot(false);
     m_doc.format = next;
     m_doc.hasExplicitFormat = true;
     emit formatChanged();
+    if (fontSize() != prevFont)
+        emit fontSizeChanged();
+    emit layoutMetricsChanged();
     rebuildDerivedState();
     updateDirty();
     updateSuggestions(m_activeBlock);
@@ -215,31 +225,79 @@ void Backend::toggleFormat() {
                   : static_cast<int>(Screenplay::FormatStyle::Korean));
 }
 
+int Backend::fontSize() const {
+    return m_doc.format == Screenplay::FormatStyle::Korean ? m_fontSizeKorean : m_fontSizeHollywood;
+}
+
 void Backend::setFontSize(int pt) {
     const int clamped = std::clamp(pt, kMinFontPt, kMaxFontPt);
-    if (m_fontSize == clamped)
+    int &target = (m_doc.format == Screenplay::FormatStyle::Korean) ? m_fontSizeKorean : m_fontSizeHollywood;
+    if (target == clamped)
         return;
-    m_fontSize = clamped;
+    target = clamped;
     QSettings settings("kongmovie", "kongmovie");
-    settings.setValue("fontSize", m_fontSize);
+    settings.setValue(m_doc.format == Screenplay::FormatStyle::Korean ? "fontSizeKorean" : "fontSizeHollywood",
+                      target);
     emit fontSizeChanged();
+    emit layoutMetricsChanged();
     rebuildDerivedState();
 }
 
-int Backend::editorFontSize() const {
-    return std::max(10, static_cast<int>(std::lround(m_fontSize * 1.4)));
+QString Backend::fontFamily() const {
+    return ScreenplayPrinter::resolveFontFamily(m_doc.format);
+}
+
+QVariantMap Backend::pageMetrics() const {
+    const auto m = ScreenplayPrinter::pageMetricsFor(m_doc.format);
+    return {
+        {"pageWidthPt", m.pagePt.width()},
+        {"pageHeightPt", m.pagePt.height()},
+        {"leftPt", m.leftPt},
+        {"rightPt", m.rightPt},
+        {"topPt", m.topPt},
+        {"bottomPt", m.bottomPt},
+        {"bodyWidthPt", m.bodyWidthPt()},
+    };
+}
+
+QVariantList Backend::blockBoxes() const {
+    QVariantList list;
+    const double pt = fontSize();
+    for (int t = 0; t <= static_cast<int>(Screenplay::BlockType::Transition); ++t) {
+        const auto box = ScreenplayPrinter::blockBoxFor(
+            m_doc.format, static_cast<Screenplay::BlockType>(t), pt);
+        list.push_back(QVariantMap{
+            {"leftPt", box.leftPt},
+            {"widthPt", box.widthPt},
+            {"fontPt", box.fontPt},
+            {"lineHeight", box.lineHeight},
+            {"spaceBeforePt", box.spaceBeforePt},
+            {"bold", box.bold},
+            {"italic", box.italic},
+            {"uppercase", box.uppercase},
+            {"alignRight", box.align == Qt::AlignRight},
+        });
+    }
+    return list;
+}
+
+void Backend::prepareEditorDocument(QObject *quickTextDoc) const {
+    if (auto *qtd = qobject_cast<QQuickTextDocument *>(quickTextDoc)) {
+        if (auto *doc = qtd->textDocument())
+            doc->setDocumentMargin(0.0);
+    }
 }
 
 void Backend::increaseFontSize() {
-    setFontSize(m_fontSize + 1);
+    setFontSize(fontSize() + 1);
 }
 
 void Backend::decreaseFontSize() {
-    setFontSize(m_fontSize - 1);
+    setFontSize(fontSize() - 1);
 }
 
 void Backend::resetFontSize() {
-    setFontSize(kDefaultFontPt);
+    setFontSize(static_cast<int>(ScreenplayPrinter::defaultFontPtFor(m_doc.format)));
 }
 
 QString Backend::fileName() const {
@@ -296,6 +354,8 @@ void Backend::newDocument() {
 
     emit fileChanged();
     emit formatChanged();
+    emit fontSizeChanged();
+    emit layoutMetricsChanged();
     emit titlePageChanged();
     emit undoStateChanged();
     emit activeBlockChanged();
@@ -324,6 +384,8 @@ bool Backend::loadFromFile(const QString &path) {
 
     emit fileChanged();
     emit formatChanged();
+    emit fontSizeChanged();
+    emit layoutMetricsChanged();
     emit titlePageChanged();
     emit undoStateChanged();
     emit activeBlockChanged();
@@ -365,7 +427,7 @@ bool Backend::exportPdfToFile(const QString &path) {
         return false;
     syncDocumentFromModel();
     QString err;
-    if (!ScreenplayPrinter::exportPdf(m_doc, path, &err, m_fontSize)) {
+    if (!ScreenplayPrinter::exportPdf(m_doc, path, &err, fontSize())) {
         setStatus(StatusKind::ExportFailed, err, true);
         return false;
     }
@@ -717,7 +779,7 @@ void Backend::syncDocumentFromModel() {
 
 void Backend::rebuildDerivedState() {
     syncDocumentFromModel();
-    m_paginated = ScreenplayPrinter::paginate(m_doc, m_fontSize);
+    m_paginated = ScreenplayPrinter::paginate(m_doc, fontSize());
 
     QVariantList sceneList;
     int num = 0;
@@ -776,8 +838,11 @@ void Backend::restoreSnapshot(const Screenplay::Document &snapshot, int focusBlo
     m_doc = snapshot;
     m_model.resetBlocks(m_doc.blocks);
     m_activeBlock = std::clamp(focusBlock, 0, std::max(0, m_model.rowCount() - 1));
-    if (fmtChanged)
+    if (fmtChanged) {
         emit formatChanged();
+        emit fontSizeChanged();
+        emit layoutMetricsChanged();
+    }
     if (tpChanged)
         emit titlePageChanged();
     rebuildDerivedState();

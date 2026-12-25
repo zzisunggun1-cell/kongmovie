@@ -13,7 +13,14 @@ Item {
     required property int sceneNumber
 
     property bool koreanMode: false
-    property real sheetWidth: 720
+    property real unitScale: 2.0
+    property real pageLeftMarginPt: 108.0
+    property real pageRightMarginPt: 72.0
+    readonly property real uiScale: unitScale * 0.75
+    readonly property var box: backend.blockBoxes[blockType] || ({
+        leftPt: 0, widthPt: 432, fontPt: 12, lineHeight: 1.25, spaceBeforePt: 12,
+        bold: false, italic: false, uppercase: false, alignRight: false
+    })
     property color paperForeground: theme.foreground
     property color mutedColor: theme.colors.muted || (theme.light ? "#666666" : "#8f8f99")
     property color subtleBorder: theme.colors.selection || (theme.light ? "#dcdcdc" : "#323238")
@@ -29,42 +36,12 @@ Item {
                                             && backend.suggestions.length > 0
                                             && editor.activeFocus
 
-    readonly property int leftIndent: {
-        if (koreanMode) {
-            if (blockType === 4) return 116
-            if (blockType === 3) return 116
-            return 0
-        }
-        switch (blockType) {
-        case 2: return Math.round(sheetWidth * 0.30)
-        case 3: return Math.round(sheetWidth * 0.22)
-        case 4: return Math.round(sheetWidth * 0.14)
-        default: return 0
-        }
-    }
-
-    readonly property int rightIndent: {
-        if (koreanMode)
-            return 0
-        switch (blockType) {
-        case 2: return Math.round(sheetWidth * 0.10)
-        case 3: return Math.round(sheetWidth * 0.24)
-        case 4: return Math.round(sheetWidth * 0.16)
-        default: return 0
-        }
-    }
-
-    readonly property int topSpace: {
+    readonly property real topSpace: {
         if (index === 0) return 0
-        switch (blockType) {
-        case 0: return 22
-        case 1: return 10
-        case 2: return 14
-        case 3: return 0
-        case 4: return 0
-        case 5: return 16
-        default: return 8
+        if (blockType === 3 || blockType === 4) {
+            if (!koreanMode) return 0
         }
+        return box.spaceBeforePt * unitScale
     }
 
     readonly property string placeholder: {
@@ -104,8 +81,8 @@ Item {
     signal moveFocusUp(int fromIndex)
     signal moveFocusDown(int fromIndex)
 
-    width: ListView.view ? ListView.view.width : 720
-    implicitHeight: contentCol.implicitHeight + topSpace + 4
+    width: ListView.view ? ListView.view.width : (612 * unitScale)
+    implicitHeight: contentCol.implicitHeight + topSpace
     z: showSuggestions ? 20 : (isActive ? 5 : 1)
 
     onTextChanged: {
@@ -156,8 +133,9 @@ Item {
         Rectangle {
             id: blockFrame
             width: parent.width
-            implicitHeight: Math.max(editor.implicitHeight + 10, row.blockType === 0 ? 36 : 28)
-            radius: Math.min(3, theme.radius)
+            implicitHeight: Math.max(editor.implicitHeight + 6 * row.uiScale,
+                                     (row.blockType === 0 ? 30 : 22) * row.uiScale)
+            radius: Math.min(3, theme.radius) * row.uiScale
             color: row.blockType === 0
                    ? Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b, theme.light ? 0.10 : 0.08)
                    : (row.isActive ? Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.04) : "transparent")
@@ -174,75 +152,76 @@ Item {
 
             // Left highlight rule on scene headings or focused row.
             Rectangle {
-                anchors.left: parent.left
+                x: Math.max(6 * row.uiScale, row.pageLeftMarginPt * row.unitScale - 14 * row.uiScale)
                 anchors.top: parent.top
                 anchors.bottom: parent.bottom
-                width: row.blockType === 0 ? 3 : 2
-                radius: Math.min(2, theme.radius)
+                width: (row.blockType === 0 ? 3 : 2) * row.uiScale
+                radius: Math.min(2, theme.radius) * row.uiScale
                 color: theme.accent
                 visible: row.isActive || row.blockType === 0
                 opacity: row.isActive ? 1.0 : 0.45
             }
 
-            // Scene number badge on scene headings.
+            // Scene number badge placed in the left paper margin so it never
+            // alters the heading's text width relative to Preview/PDF.
             Rectangle {
                 id: sceneBadge
                 visible: row.blockType === 0 && row.sceneNumber > 0
-                anchors.left: parent.left
-                anchors.leftMargin: 10
-                anchors.verticalCenter: parent.verticalCenter
-                width: Math.max(24, sceneNumLabel.implicitWidth + 10)
-                height: 20
-                radius: Math.min(3, theme.radius)
+                anchors.right: editor.left
+                anchors.rightMargin: 22 * row.uiScale
+                anchors.verticalCenter: editor.verticalCenter
+                width: Math.max(24 * row.uiScale, sceneNumLabel.implicitWidth + 10 * row.uiScale)
+                height: 20 * row.uiScale
+                radius: Math.min(3, theme.radius) * row.uiScale
                 color: theme.accent
 
                 Label {
                     id: sceneNumLabel
                     anchors.centerIn: parent
                     text: Number(row.sceneNumber).toLocaleString(Qt.locale(), 'f', 0)
-                    font.pixelSize: 11
+                    font.pixelSize: Math.round(11 * row.uiScale)
                     font.bold: true
                     color: theme.accentForeground
                 }
             }
 
-            // Subtle element tag on the active non-scene block when space allows.
+            // Subtle element tag on the active non-scene block in Korean mode.
             Label {
                 visible: row.isActive && row.blockType !== 0 && row.koreanMode && row.blockType !== 1
                 anchors.left: parent.left
-                anchors.leftMargin: 10
+                anchors.leftMargin: row.pageLeftMarginPt * row.unitScale
                 anchors.top: parent.top
-                anchors.topMargin: 6
+                anchors.topMargin: 5 * row.uiScale
+                width: 92 * row.unitScale
                 text: row.typeBadge
-                font.pixelSize: 10
+                font.pixelSize: Math.round(10 * row.uiScale)
                 color: row.mutedColor
                 opacity: 0.8
+                elide: Text.ElideRight
             }
 
             TextEdit {
                 id: editor
                 objectName: "editor_" + row.index
-                anchors.left: parent.left
-                anchors.right: parent.right
-                anchors.top: parent.top
-                anchors.topMargin: 4
-                anchors.leftMargin: (row.blockType === 0 && sceneBadge.visible ? sceneBadge.width + 18 : 12) + row.leftIndent
-                anchors.rightMargin: 12 + row.rightIndent
+                x: (row.pageLeftMarginPt + row.box.leftPt) * row.unitScale
+                y: 3 * row.uiScale
+                width: row.box.widthPt * row.unitScale
 
                 wrapMode: TextEdit.Wrap
                 selectByMouse: true
                 color: row.blockType === 3 ? row.mutedColor : row.paperForeground
                 selectionColor: theme.accent
                 selectedTextColor: theme.accentForeground
-                horizontalAlignment: row.blockType === 5 ? TextEdit.AlignRight : TextEdit.AlignLeft
-                font.family: row.koreanMode ? "Noto Sans CJK KR" : "Liberation Mono"
-                font.pixelSize: row.blockType === 0 ? backend.editorFontSize + 1 : backend.editorFontSize
-                font.bold: row.blockType === 0 || row.blockType === 2 || (row.koreanMode && row.blockType === 5)
-                font.italic: row.blockType === 3
-                font.capitalization: (!row.koreanMode && (row.blockType === 0 || row.blockType === 2 || row.blockType === 5))
-                                     ? Font.AllUppercase : Font.MixedCase
+                horizontalAlignment: row.box.alignRight ? TextEdit.AlignRight : TextEdit.AlignLeft
+                font.family: backend.fontFamily
+                font.pixelSize: Math.max(10, Math.round(row.box.fontPt * row.unitScale))
+                font.bold: row.box.bold
+                font.italic: row.box.italic
+                font.hintingPreference: Font.PreferNoHinting
+                font.capitalization: row.box.uppercase ? Font.AllUppercase : Font.MixedCase
 
                 Component.onCompleted: {
+                    backend.prepareEditorDocument(textDocument)
                     row.syncingText = true
                     text = row.text
                     row.syncingText = false
@@ -366,10 +345,10 @@ Item {
             // Hairline rule under scene heading in Korean format.
             Rectangle {
                 visible: row.blockType === 0 && row.koreanMode
-                anchors.left: parent.left
-                anchors.right: parent.right
+                x: row.pageLeftMarginPt * row.unitScale
+                width: row.box.widthPt * row.unitScale
                 anchors.bottom: parent.bottom
-                height: 1
+                height: Math.max(1, 0.75 * row.unitScale)
                 color: row.subtleBorder
             }
         }
@@ -379,14 +358,14 @@ Item {
     Rectangle {
         visible: row.showSuggestions
         anchors.top: contentCol.bottom
-        anchors.topMargin: 2
-        anchors.left: parent.left
-        anchors.leftMargin: (row.blockType === 0 ? 46 : 12) + row.leftIndent
-        width: Math.min(300, parent.width - anchors.leftMargin - 12)
-        height: suggestionCol.implicitHeight + 8
-        radius: Math.min(4, theme.radius)
+        anchors.topMargin: 2 * row.uiScale
+        x: (row.pageLeftMarginPt + row.box.leftPt) * row.unitScale
+        width: Math.min(300 * row.uiScale, row.box.widthPt * row.unitScale)
+        height: suggestionCol.implicitHeight + 8 * row.uiScale
+        radius: Math.min(4, theme.radius) * row.uiScale
         color: row.popupBg
         border.color: row.subtleBorder
+        border.width: Math.max(1, 1 * row.uiScale)
         z: 100
 
         Column {
@@ -394,8 +373,8 @@ Item {
             anchors.left: parent.left
             anchors.right: parent.right
             anchors.top: parent.top
-            anchors.margins: 4
-            spacing: 2
+            anchors.margins: 4 * row.uiScale
+            spacing: 2 * row.uiScale
 
             Repeater {
                 model: backend.suggestions
@@ -404,17 +383,17 @@ Item {
                     required property string modelData
 
                     width: suggestionCol.width
-                    height: 28
-                    radius: Math.min(3, theme.radius)
+                    height: 28 * row.uiScale
+                    radius: Math.min(3, theme.radius) * row.uiScale
                     color: row.suggestionPicked && index === row.suggestionIndex ? theme.accent : "transparent"
 
                     Label {
                         anchors.fill: parent
-                        anchors.leftMargin: 8
-                        anchors.rightMargin: 8
+                        anchors.leftMargin: 8 * row.uiScale
+                        anchors.rightMargin: 8 * row.uiScale
                         verticalAlignment: Text.AlignVCenter
                         text: modelData
-                        font.pixelSize: 12
+                        font.pixelSize: Math.round(12 * row.uiScale)
                         font.bold: row.suggestionPicked && index === row.suggestionIndex
                         color: row.suggestionPicked && index === row.suggestionIndex ? theme.accentForeground : theme.foreground
                         elide: Text.ElideRight

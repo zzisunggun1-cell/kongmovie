@@ -475,22 +475,38 @@ ApplicationWindow {
                                 }
                             }
 
-                            // Centered paper writing sheet
+                            // Centered paper writing sheet (exact point-ratio match to Preview & PDF)
                             Item {
+                                id: sheetViewport
                                 Layout.fillWidth: true
                                 Layout.fillHeight: true
+
+                                readonly property real unitScale: 2.0
+                                readonly property real pageWidthPt: backend.pageMetrics.pageWidthPt
+                                readonly property real leftMarginPt: backend.pageMetrics.leftPt
+                                readonly property real rightMarginPt: backend.pageMetrics.rightPt
+                                readonly property real topMarginPt: backend.pageMetrics.topPt
+                                readonly property real bottomMarginPt: backend.pageMetrics.bottomPt
+                                readonly property real logicalPageWidth: pageWidthPt * unitScale
+                                // Cap at true 96-DPI paper size (4/3 px/pt ÷ unitScale).
+                                readonly property real sheetScale: Math.max(0.35, Math.min((4.0 / 3.0) / unitScale, (width - 36) / logicalPageWidth))
 
                                 Rectangle {
                                     id: sheet
                                     anchors.top: parent.top
-                                    anchors.bottom: parent.bottom
                                     anchors.topMargin: 18
-                                    anchors.bottomMargin: 0
                                     anchors.horizontalCenter: parent.horizontalCenter
-                                    width: Math.min(780, parent.width - 36)
+                                    width: sheetViewport.logicalPageWidth
+                                    height: Math.max(200, (sheetViewport.height - 18) / sheetViewport.sheetScale)
+                                    transformOrigin: Item.Top
+                                    scale: sheetViewport.sheetScale
+                                    // Keep physical screenplay page geometry LTR even in RTL UI locales.
+                                    LayoutMirroring.enabled: false
+                                    LayoutMirroring.childrenInherit: true
                                     color: win.paperColor
                                     border.color: win.dividerColor
-                                    radius: Math.min(4, theme.radius)
+                                    border.width: Math.max(1, 1 / sheetViewport.sheetScale)
+                                    radius: Math.min(4, theme.radius) / sheetViewport.sheetScale
 
                                     // Clicking empty space on the paper focuses the last block.
                                     MouseArea {
@@ -503,18 +519,18 @@ ApplicationWindow {
                                         id: blockList
                                         objectName: "blockList"
                                         anchors.fill: parent
-                                        anchors.leftMargin: 36
-                                        anchors.rightMargin: 36
-                                        anchors.topMargin: 30
-                                        anchors.bottomMargin: 48
+                                        anchors.topMargin: Math.min(48, sheetViewport.topMarginPt) * sheetViewport.unitScale
+                                        anchors.bottomMargin: 24 * sheetViewport.unitScale
                                         clip: true
                                         model: backend.blockModel
-                                        spacing: 2
+                                        spacing: 0
                                         boundsBehavior: Flickable.StopAtBounds
 
                                         delegate: BlockRow {
                                             koreanMode: backend.format === 1
-                                            sheetWidth: blockList.width
+                                            unitScale: sheetViewport.unitScale
+                                            pageLeftMarginPt: sheetViewport.leftMarginPt
+                                            pageRightMarginPt: sheetViewport.rightMarginPt
                                             paperForeground: theme.foreground
                                             mutedColor: win.mutedColor
                                             subtleBorder: win.dividerColor

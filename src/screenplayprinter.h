@@ -44,9 +44,43 @@ struct PaginatedScript {
     Screenplay::ScriptStats stats;
 };
 
+struct BlockBox {
+    double leftPt = 0.0;      // Offset from body left margin (m.left) in points
+    double widthPt = 0.0;     // Exact wrapping width in points
+    double fontPt = 12.0;     // Exact font size in points
+    double lineHeight = 1.25; // Line height factor
+    double spaceBeforePt = 0.0;
+    bool bold = false;
+    bool italic = false;
+    bool uppercase = false;
+    Qt::Alignment align = Qt::AlignLeft;
+};
+
+struct PageMetrics {
+    QSizeF pagePt{612.0, 792.0};
+    double leftPt = 108.0;
+    double rightPt = 72.0;
+    double topPt = 72.0;
+    double bottomPt = 68.0;
+    double bodyWidthPt() const { return pagePt.width() - leftPt - rightPt; }
+    double bodyHeightPt() const { return pagePt.height() - topPt - bottomPt; }
+};
+
+// Default body font size (points) for each screenplay format.
+double defaultFontPtFor(Screenplay::FormatStyle format);
+
+// Shared page geometry, font resolution, and per-block wrapping boxes used by
+// the editor, the on-screen Print Preview, and PDF export.
+PageMetrics pageMetricsFor(Screenplay::FormatStyle format);
+BlockBox blockBoxFor(Screenplay::FormatStyle format, Screenplay::BlockType type, double baseFontPt);
+QString resolveFontFamily(Screenplay::FormatStyle format);
+QFont resolveFont(Screenplay::FormatStyle format, double pointSize, bool bold = false, bool italic = false);
+QStringList wrappedLines(const QString &text, const QFont &font, double maxWidth,
+                         Qt::Alignment align = Qt::AlignLeft);
+
 // Shared layout engine: computes exact page breaks and positions used by both
 // the on-screen Print Preview item and PDF export.
-PaginatedScript paginate(const Screenplay::Document &doc, double baseFontPt = 10.0);
+PaginatedScript paginate(const Screenplay::Document &doc, double baseFontPt = 0.0);
 
 // Shared vector painter: draws one page onto `painter` within target rectangle
 // (in points, scaled uniformly to fit target).
@@ -55,7 +89,7 @@ void paintPage(QPainter *painter, const PaginatedScript &script, int pageIndex,
 
 // Exports the script to a PDF file atomically using QSaveFile + QPdfWriter.
 bool exportPdf(const Screenplay::Document &doc, const QString &path, QString *errorOut = nullptr,
-               double baseFontPt = 10.0);
+               double baseFontPt = 0.0);
 
 } // namespace ScreenplayPrinter
 
