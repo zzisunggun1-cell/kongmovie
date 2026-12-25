@@ -601,6 +601,42 @@ private slots:
         QCOMPARE(pdfBtn->property("contentItem").value<QQuickItem *>()->property("color").value<QColor>(),
                  theme.accentForeground());
 
+        // Click Hollywood & Korean format buttons via real mouse events.
+        auto *koreanBtn = item(window->contentItem(), "koreanFormatBtn");
+        auto *hollywoodBtn = item(window->contentItem(), "hollywoodFormatBtn");
+        QVERIFY(koreanBtn && hollywoodBtn);
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
+                          koreanBtn->mapToScene(QPointF(koreanBtn->width() / 2, koreanBtn->height() / 2)).toPoint());
+        QCOMPARE(backend.format(), static_cast<int>(Screenplay::FormatStyle::Korean));
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
+                          hollywoodBtn->mapToScene(QPointF(hollywoodBtn->width() / 2, hollywoodBtn->height() / 2)).toPoint());
+        QCOMPARE(backend.format(), static_cast<int>(Screenplay::FormatStyle::Hollywood));
+
+        // Click into the first editor block, type a heading, press Enter, and
+        // verify the newly inserted second block automatically receives focus.
+        auto *editor0 = item(window->contentItem(), "editor_0");
+        QVERIFY(editor0);
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
+                          editor0->mapToScene(QPointF(10, 10)).toPoint());
+        QTRY_VERIFY(editor0->property("activeFocus").toBool());
+        auto typeText = [window](const QByteArray &text) {
+            for (const char ch : text)
+                QTest::keyClick(window, ch);
+        };
+        typeText("INT. STUDIO - DAY");
+        QTest::keyClick(window, Qt::Key_Return);
+        QTRY_COMPARE(backend.blockModel()->rowCount(), 2);
+        QTRY_COMPARE(backend.activeBlock(), 1);
+        QQuickItem *editor1 = nullptr;
+        QTRY_VERIFY((editor1 = item(window->contentItem(), "editor_1")) != nullptr);
+        QTRY_VERIFY(editor1->property("activeFocus").toBool());
+        QTest::keyClick(window, Qt::Key_Tab);
+        QCOMPARE(backend.activeBlockType(), static_cast<int>(Screenplay::BlockType::Character));
+        typeText("MINJI");
+        QTest::keyClick(window, Qt::Key_Return);
+        QTRY_COMPARE(backend.blockModel()->rowCount(), 3);
+        QCOMPARE(backend.activeBlockType(), static_cast<int>(Screenplay::BlockType::Dialogue));
+
         // Toggle Hollywood -> Korean format via shortcut.
         QTest::keyClick(window, Qt::Key_F, Qt::ControlModifier | Qt::ShiftModifier);
         QCOMPARE(backend.format(), static_cast<int>(Screenplay::FormatStyle::Korean));

@@ -597,9 +597,12 @@ QStringList suggestLocations(const QVector<Block> &blocks, const QString &prefix
         if (dashPos >= 0) {
             const QString base = trimmed.left(dashPos + 3);
             const QString tail = trimmed.mid(dashPos + 3).toUpper();
-            for (const QString &tod : {QString("DAY"), QString("NIGHT"), QString("DAWN"), QString("DUSK"),
-                                       QString("LATER"), QString("CONTINUOUS"), QString("MORNING"),
-                                       QString("EVENING")}) {
+            const QStringList tods{QString("DAY"), QString("NIGHT"), QString("DAWN"), QString("DUSK"),
+                                   QString("LATER"), QString("CONTINUOUS"), QString("MORNING"),
+                                   QString("EVENING")};
+            if (tods.contains(tail))
+                return {};
+            for (const QString &tod : tods) {
                 if (tail.isEmpty() || tod.startsWith(tail))
                     results << base + tod;
             }

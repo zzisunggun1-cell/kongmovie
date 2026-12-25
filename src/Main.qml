@@ -204,7 +204,8 @@ ApplicationWindow {
                                     id: hollywoodMouse
                                     anchors.fill: parent
                                     hoverEnabled: true
-                                    onClicked: backend.setFormat(0)
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: backend.format = 0
                                 }
                             }
                             Rectangle {
@@ -226,7 +227,8 @@ ApplicationWindow {
                                     id: koreanMouse
                                     anchors.fill: parent
                                     hoverEnabled: true
-                                    onClicked: backend.setFormat(1)
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: backend.format = 1
                                 }
                             }
                         }
@@ -486,6 +488,13 @@ ApplicationWindow {
                                     color: win.paperColor
                                     border.color: win.dividerColor
                                     radius: Math.min(4, theme.radius)
+
+                                    // Clicking empty space on the paper focuses the last block.
+                                    MouseArea {
+                                        anchors.fill: parent
+                                        cursorShape: Qt.IBeamCursor
+                                        onClicked: backend.requestFocus(backend.blockModel.rowCount() - 1, -1)
+                                    }
 
                                     ListView {
                                         id: blockList

@@ -20,6 +20,7 @@ Item {
     property color popupBg: theme.background
     property bool isActive: backend.activeBlock === index
     property int suggestionIndex: 0
+    property bool suggestionPicked: false
     property bool suggestionsDismissed: false
     property bool syncingText: false
 
@@ -121,6 +122,7 @@ Item {
         if (!isActive)
             suggestionsDismissed = false
         suggestionIndex = 0
+        suggestionPicked = false
     }
 
     Connections {
@@ -139,6 +141,7 @@ Item {
         }
         function onSuggestionsChanged() {
             row.suggestionIndex = 0
+            row.suggestionPicked = false
             row.suggestionsDismissed = false
         }
     }
@@ -153,11 +156,21 @@ Item {
         Rectangle {
             id: blockFrame
             width: parent.width
-            implicitHeight: Math.max(editor.implicitHeight + 8, row.blockType === 0 ? 34 : 26)
+            implicitHeight: Math.max(editor.implicitHeight + 10, row.blockType === 0 ? 36 : 28)
             radius: Math.min(3, theme.radius)
             color: row.blockType === 0
                    ? Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b, theme.light ? 0.10 : 0.08)
-                   : (row.isActive ? Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.03) : "transparent")
+                   : (row.isActive ? Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.04) : "transparent")
+
+            // Clicking anywhere on the row focuses the editor.
+            MouseArea {
+                anchors.fill: parent
+                cursorShape: Qt.IBeamCursor
+                onPressed: (mouse) => {
+                    editor.forceActiveFocus()
+                    mouse.accepted = false
+                }
+            }
 
             // Left highlight rule on scene headings or focused row.
             Rectangle {
@@ -233,11 +246,18 @@ Item {
                     row.syncingText = true
                     text = row.text
                     row.syncingText = false
+                    if (row.isActive && backend.focusRequestBlock === row.index) {
+                        Qt.callLater(() => {
+                            editor.forceActiveFocus()
+                            const pos = backend.focusRequestCursor
+                            editor.cursorPosition = (pos < 0 || pos > editor.text.length) ? editor.text.length : pos
+                        })
+                    }
                 }
 
                 onActiveFocusChanged: {
                     if (activeFocus)
-                        backend.setActiveBlock(row.index)
+                        backend.activeBlock = row.index
                 }
 
                 onTextChanged: {
@@ -253,23 +273,32 @@ Item {
                     // Autocomplete navigation takes priority when popup is visible.
                     if (row.showSuggestions) {
                         if (event.key === Qt.Key_Down) {
-                            row.suggestionIndex = (row.suggestionIndex + 1) % backend.suggestions.length
+                            row.suggestionIndex = row.suggestionPicked
+                                                  ? (row.suggestionIndex + 1) % backend.suggestions.length
+                                                  : 0
+                            row.suggestionPicked = true
                             event.accepted = true
                             return
                         }
                         if (event.key === Qt.Key_Up) {
-                            row.suggestionIndex = (row.suggestionIndex - 1 + backend.suggestions.length)
-                                                  % backend.suggestions.length
+                            row.suggestionIndex = row.suggestionPicked
+                                                  ? (row.suggestionIndex - 1 + backend.suggestions.length)
+                                                    % backend.suggestions.length
+                                                  : backend.suggestions.length - 1
+                            row.suggestionPicked = true
                             event.accepted = true
                             return
                         }
-                        if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Tab) {
+                        if (event.key === Qt.Key_Tab
+                            || (row.suggestionPicked && (event.key === Qt.Key_Return || event.key === Qt.Key_Enter))) {
                             backend.applySuggestion(row.index, backend.suggestions[row.suggestionIndex])
+                            row.suggestionPicked = false
                             event.accepted = true
                             return
                         }
                         if (event.key === Qt.Key_Escape) {
                             row.suggestionsDismissed = true
+                            row.suggestionPicked = false
                             event.accepted = true
                             return
                         }
@@ -377,7 +406,7 @@ Item {
                     width: suggestionCol.width
                     height: 28
                     radius: Math.min(3, theme.radius)
-                    color: index === row.suggestionIndex ? theme.accent : "transparent"
+                    color: row.suggestionPicked && index === row.suggestionIndex ? theme.accent : "transparent"
 
                     Label {
                         anchors.fill: parent
@@ -386,8 +415,8 @@ Item {
                         verticalAlignment: Text.AlignVCenter
                         text: modelData
                         font.pixelSize: 12
-                        font.bold: index === row.suggestionIndex
-                        color: index === row.suggestionIndex ? theme.accentForeground : theme.foreground
+                        font.bold: row.suggestionPicked && index === row.suggestionIndex
+                        color: row.suggestionPicked && index === row.suggestionIndex ? theme.accentForeground : theme.foreground
                         elide: Text.ElideRight
                         horizontalAlignment: Text.AlignLeft
                     }
