@@ -526,11 +526,11 @@ ApplicationWindow {
                                         spacing: 0
                                         boundsBehavior: Flickable.StopAtBounds
 
-                                        // Breathing room below the final line so typing at the bottom
-                                        // of the script always scrolls comfortably into view.
+                                        // Generous space below the last line (Final Draft style) so
+                                        // a newly started page can always scroll right to the top.
                                         footer: Item {
                                             width: blockList.width
-                                            height: Math.round(blockList.height * 0.30)
+                                            height: Math.round(blockList.height * 0.80)
                                         }
 
                                         NumberAnimation {
@@ -542,6 +542,14 @@ ApplicationWindow {
                                         }
 
                                         onMovementStarted: scrollAnim.stop()
+
+                                        onContentHeightChanged: {
+                                            if (win.mode !== 0)
+                                                return
+                                            const activeRow = blockList.itemAtIndex(backend.activeBlock)
+                                            if (activeRow && typeof activeRow.scrollCursorIntoView === "function")
+                                                activeRow.scrollCursorIntoView(false)
+                                        }
 
                                         Connections {
                                             target: backend
@@ -558,28 +566,42 @@ ApplicationWindow {
                                             }
                                         }
 
-                                        function ensureCursorVisible(editorItem, localY, localHeight) {
+                                        function ensureCursorVisible(editorItem, localY, localHeight, preferPageTop, rowItem) {
                                             if (!editorItem || !editorItem.visible || height <= 0)
                                                 return
                                             const pt = editorItem.mapToItem(blockList, 0, localY)
-                                            const topPad = 36 * sheetViewport.unitScale
-                                            const bottomPad = 64 * sheetViewport.unitScale
+                                            const topPad = 24 * sheetViewport.unitScale
+                                            const bottomPad = Math.min(height * 0.35, 160 * sheetViewport.unitScale)
                                             const maxScrollY = Math.max(originY, originY + contentHeight - height)
                                             let targetY = contentY
-                                            if (pt.y + localHeight > height - bottomPad) {
+                                            let forceInstant = false
+
+                                            if (preferPageTop && rowItem && rowItem.showPageBreak) {
+                                                // Final Draft style: bring the newly started page and its
+                                                // active typing line up near the top of the viewport.
+                                                const rowPt = rowItem.mapToItem(blockList, 0, 0)
+                                                targetY = contentY + rowPt.y - 6 * sheetViewport.unitScale
+                                            } else if (pt.y + localHeight > height - bottomPad) {
                                                 targetY = contentY + (pt.y + localHeight - (height - bottomPad))
+                                                forceInstant = (pt.y + localHeight > height - 24 * sheetViewport.unitScale)
                                             } else if (pt.y < topPad) {
                                                 targetY = contentY + (pt.y - topPad)
+                                                forceInstant = (pt.y < 0)
                                             } else {
                                                 return
                                             }
+
                                             targetY = Math.max(originY, Math.min(maxScrollY, targetY))
                                             if (Math.abs(targetY - contentY) < 1)
                                                 return
                                             scrollAnim.stop()
-                                            scrollAnim.from = contentY
-                                            scrollAnim.to = targetY
-                                            scrollAnim.start()
+                                            if (forceInstant) {
+                                                contentY = targetY
+                                            } else {
+                                                scrollAnim.from = contentY
+                                                scrollAnim.to = targetY
+                                                scrollAnim.start()
+                                            }
                                         }
 
                                         delegate: BlockRow {
@@ -592,8 +614,8 @@ ApplicationWindow {
                                             subtleBorder: win.dividerColor
                                             popupBg: theme.background
                                             gapBg: theme.background
-                                            onEnsureVisible: (editorItem, localY, localHeight) => {
-                                                blockList.ensureCursorVisible(editorItem, localY, localHeight)
+                                            onEnsureVisible: (editorItem, localY, localHeight, preferPageTop, rowItem) => {
+                                                blockList.ensureCursorVisible(editorItem, localY, localHeight, preferPageTop, rowItem)
                                             }
                                             onMoveFocusUp: (fromIdx) => {
                                                 backend.requestFocus(fromIdx - 1, -1)
@@ -658,7 +680,7 @@ ApplicationWindow {
                                     }
 
                                     Label {
-                                        text: backend.format === 1 ? qsTr("Korean · A4") : qsTr("Hollywood · Letter")
+                                        text: backend.format === 1 ? qsTr("Korean · A4") : qsTr("Hollywood · A4")
                                         font.pixelSize: 11
                                         color: win.mutedColor
                                     }

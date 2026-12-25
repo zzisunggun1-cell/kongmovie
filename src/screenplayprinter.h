@@ -41,6 +41,7 @@ struct PaginatedScript {
     Screenplay::TitlePage titlePage;
     QVector<PageLayout> pages;
     QHash<int, int> blockToPage; // Maps block index -> content page number (1-based)
+    int trailingEmptyPage = 1;   // Page number an empty trailing block would start on
     Screenplay::ScriptStats stats;
 };
 

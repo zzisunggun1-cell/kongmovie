@@ -264,6 +264,10 @@ private slots:
         Theme theme(dir.path());
         FakeFilePicker picker;
 
+        const auto hollywoodMetrics = ScreenplayPrinter::pageMetricsFor(Screenplay::FormatStyle::Hollywood);
+        QCOMPARE(hollywoodMetrics.pagePt, QSizeF(595.28, 841.89));
+        QCOMPARE(hollywoodMetrics.bodyWidthPt(), 432.0);
+
         QString script = "Format: hollywood\n\n";
         for (int i = 1; i <= 35; ++i) {
             script += QString("INT. LOCATION %1 - DAY\n\n"
@@ -319,6 +323,53 @@ private slots:
             const QPointF p = lastEditor->mapToItem(blockList, QPointF(0, 0));
             return p.y() >= 0.0 && p.y() + lastEditor->height() <= blockList->height();
         }(), 2000);
+
+        // Build a script that nearly fills Page 1, press Enter at the bottom,
+        // and verify Final Draft behavior: immediate page break to Page 2
+        // with the new page scrolled up near the top of the viewport.
+        QString oneFullPage = "Format: hollywood\n\n";
+        for (int i = 1; i <= 15; ++i) {
+            oneFullPage += QString("Action line %1 filling the page steadily down toward the bottom margin.\n\n")
+                               .arg(i);
+        }
+        const QString p1Path = dir.filePath("full_p1.fountain");
+        QVERIFY(write(p1Path, oneFullPage.toUtf8()));
+        QVERIFY(backend.loadFromFile(p1Path));
+        QCOMPARE(backend.pageCount(), 1);
+        const int endIdx = backend.blockModel()->rowCount() - 1;
+        backend.requestFocus(endIdx, -1);
+        window->requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(window));
+        QQuickItem *endEditor = nullptr;
+        QTRY_VERIFY((endEditor = item(window->contentItem(), QString("editor_%1").arg(endIdx))) != nullptr);
+        QTRY_VERIFY(endEditor->property("activeFocus").toBool());
+        // Add blocks until trailing Enter crosses onto Page 2.
+        for (int step = 0; step < 20; ++step) {
+            const int cur = backend.activeBlock();
+            const int curPage = backend.blockModel()->data(backend.blockModel()->index(cur), BlockModel::PageNumberRole).toInt();
+            if (curPage >= 2)
+                break;
+            QTest::keyClick(window, Qt::Key_Return);
+            QTRY_COMPARE(backend.activeBlock(), cur + 1);
+            const int nextIdx = backend.activeBlock();
+            const int nextPage = backend.blockModel()->data(backend.blockModel()->index(nextIdx), BlockModel::PageNumberRole).toInt();
+            if (nextPage >= 2)
+                break;
+            QTest::keyClick(window, Qt::Key_A);
+            QTest::keyClick(window, Qt::Key_B);
+            QTest::keyClick(window, Qt::Key_C);
+        }
+        const int newPageRow = backend.activeBlock();
+        const QModelIndex npIdx = backend.blockModel()->index(newPageRow);
+        QCOMPARE(backend.blockModel()->data(npIdx, BlockModel::PageNumberRole).toInt(), 2);
+        QVERIFY(backend.blockModel()->data(npIdx, BlockModel::StartsPageRole).toBool());
+
+        QQuickItem *newPageEditor = nullptr;
+        QTRY_VERIFY((newPageEditor = item(window->contentItem(), QString("editor_%1").arg(newPageRow))) != nullptr);
+        QTRY_VERIFY_WITH_TIMEOUT([&]() {
+            const QPointF p = newPageEditor->mapToItem(blockList, QPointF(0, 0));
+            return p.y() >= 0.0 && p.y() < blockList->height() * 0.35;
+        }(), 2500);
 
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
         QCoreApplication::removeTranslator(&translator);

@@ -113,12 +113,12 @@ double defaultFontPtFor(Screenplay::FormatStyle format) {
 }
 
 PageMetrics pageMetricsFor(Screenplay::FormatStyle format) {
+    // Both Hollywood and Korean formats use ISO A4 in points (210 × 297 mm).
     if (format == Screenplay::FormatStyle::Korean) {
-        // A4 in points (210 × 297 mm)
         return {{595.28, 841.89}, 64.0, 64.0, 68.0, 64.0};
     }
-    // US Letter in points (8.5 × 11 in)
-    return {{612.0, 792.0}, 108.0, 72.0, 72.0, 68.0};
+    // Keep the exact 432 pt (60 chars at 12 pt monospace) Hollywood text column on A4.
+    return {{595.28, 841.89}, 96.0, 67.28, 72.0, 68.0};
 }
 
 BlockBox blockBoxFor(Screenplay::FormatStyle format, Screenplay::BlockType type, double baseFontPt) {
@@ -482,6 +482,12 @@ PaginatedScript paginate(const Screenplay::Document &doc, double baseFontPt) {
     if (!currentPage.items.isEmpty() || out.pages.isEmpty())
         out.pages.push_back(currentPage);
 
+    const double remainingPt = maxY - y;
+    const double minNewBlockPt = bodyPt * 1.25 + 24.0;
+    out.trailingEmptyPage = (y > 0.0 && remainingPt < minNewBlockPt)
+                              ? (currentPage.pageNumber + 1)
+                              : currentPage.pageNumber;
+
     int contentPages = 0;
     for (const auto &p : out.pages)
         if (!p.isTitlePage)
@@ -617,9 +623,7 @@ bool exportPdf(const Screenplay::Document &doc, const QString &path, QString *er
     QPdfWriter writer(&file);
     writer.setCreator("KongMovie");
     writer.setTitle(doc.titlePage.title.isEmpty() ? QStringLiteral("Screenplay") : doc.titlePage.title);
-    writer.setPageSize(doc.format == Screenplay::FormatStyle::Korean
-                           ? QPageSize(QPageSize::A4)
-                           : QPageSize(QPageSize::Letter));
+    writer.setPageSize(QPageSize(QPageSize::A4));
     writer.setPageMargins(QMarginsF(0, 0, 0, 0));
     writer.setResolution(72); // 1 pixel == 1 point, matching paginate() exactly.
 

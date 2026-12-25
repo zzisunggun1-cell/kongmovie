@@ -851,6 +851,11 @@ void Backend::rebuildDerivedState() {
                 startsPage[i] = true;
                 lastMarkedPage = currentPage;
             }
+        } else if (i == n - 1 && n > 1 && m_doc.blocks[i].text.trimmed().isEmpty()
+                   && m_paginated.trailingEmptyPage > lastMarkedPage) {
+            currentPage = m_paginated.trailingEmptyPage;
+            startsPage[i] = true;
+            lastMarkedPage = currentPage;
         }
         pageNums[i] = currentPage;
     }

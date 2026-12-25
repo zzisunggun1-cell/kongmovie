@@ -36,7 +36,10 @@ Item {
 
     readonly property bool showPageBreak: startsPage && pageNumber >= 2
     readonly property real pageBreakHeight: showPageBreak ? (52 * unitScale) : 0
-    onShowPageBreakChanged: row.scrollCursorIntoView()
+    onShowPageBreakChanged: {
+        if (showPageBreak)
+            row.scrollCursorIntoView(true)
+    }
 
     readonly property bool showSuggestions: isActive && !suggestionsDismissed
                                             && (blockType === 0 || blockType === 2)
@@ -87,7 +90,7 @@ Item {
 
     signal moveFocusUp(int fromIndex)
     signal moveFocusDown(int fromIndex)
-    signal ensureVisible(Item editorItem, real localY, real localHeight)
+    signal ensureVisible(Item editorItem, real localY, real localHeight, bool preferPageTop, Item rowItem)
 
     function focusEditor(cursorPos) {
         editor.forceActiveFocus()
@@ -95,21 +98,22 @@ Item {
             editor.cursorPosition = editor.text.length
         else
             editor.cursorPosition = cursorPos
-        row.scrollCursorIntoView()
+        row.scrollCursorIntoView(row.showPageBreak)
     }
 
-    function scrollCursorIntoView() {
+    function scrollCursorIntoView(preferPageTop) {
         if (!editor.activeFocus)
             return
         Qt.callLater(() => {
             if (!editor.activeFocus)
                 return
             const cr = editor.cursorRectangle
-            row.ensureVisible(editor, cr.y, Math.max(cr.height, editor.font.pixelSize))
+            const wantsPageTop = preferPageTop || (row.showPageBreak && cr.y < editor.font.pixelSize * 1.5)
+            row.ensureVisible(editor, cr.y, Math.max(cr.height, editor.font.pixelSize), wantsPageTop, row)
         })
     }
 
-    width: ListView.view ? ListView.view.width : (612 * unitScale)
+    width: ListView.view ? ListView.view.width : (595.28 * unitScale)
     implicitHeight: pageBreakHeight + contentCol.implicitHeight + topSpace
     z: showSuggestions ? 20 : (isActive ? 5 : 1)
 
