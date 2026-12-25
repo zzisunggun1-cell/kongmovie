@@ -236,7 +236,7 @@ Item {
                 selectedTextColor: theme.accentForeground
                 horizontalAlignment: row.blockType === 5 ? TextEdit.AlignRight : TextEdit.AlignLeft
                 font.family: row.koreanMode ? "Noto Sans CJK KR" : "Liberation Mono"
-                font.pixelSize: row.blockType === 0 ? 15 : 14
+                font.pixelSize: row.blockType === 0 ? backend.editorFontSize + 1 : backend.editorFontSize
                 font.bold: row.blockType === 0 || row.blockType === 2 || (row.koreanMode && row.blockType === 5)
                 font.italic: row.blockType === 3
                 font.capitalization: (!row.koreanMode && (row.blockType === 0 || row.blockType === 2 || row.blockType === 5))

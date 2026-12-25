@@ -4,7 +4,9 @@
 #include <QFont>
 #include <QFontDatabase>
 #include <QFontMetricsF>
+#include <QImage>
 #include <QMarginsF>
+#include <QPaintDevice>
 #include <QPageLayout>
 #include <QPdfWriter>
 #include <QRegularExpression>
@@ -70,6 +72,30 @@ QFont resolveFont(Screenplay::FormatStyle format, double pointSize, bool bold = 
     return font;
 }
 
+// Reference 72-DPI paint device so paginate() measures glyphs in true PDF
+// points (1 unit == 1/72 in), independent of the host screen's logical DPI.
+const QImage &ref72DpiDevice() {
+    static const QImage img = [] {
+        QImage i(1, 1, QImage::Format_ARGB32);
+        const int dpm = qRound(72.0 / 0.0254);
+        i.setDotsPerMeterX(dpm);
+        i.setDotsPerMeterY(dpm);
+        return i;
+    }();
+    return img;
+}
+
+QFont fontForDevice(const QFont &basePtFont, QPaintDevice *device) {
+    // Convert a true PDF-point size (72 DPI) into the target painter device's
+    // logical DPI so on-screen Print Preview matches PDF export 1:1.
+    const double deviceDpi = (device && device->logicalDpiY() > 1.0) ? device->logicalDpiY() : 72.0;
+    if (std::abs(deviceDpi - 72.0) < 0.5)
+        return basePtFont;
+    QFont adjusted = basePtFont;
+    adjusted.setPointSizeF(basePtFont.pointSizeF() * (72.0 / deviceDpi));
+    return adjusted;
+}
+
 double measureWrappedHeight(const QString &text, const QFont &font, double maxWidth, double lineHeightFactor,
                             Qt::Alignment align = Qt::AlignLeft) {
     if (text.isEmpty() || maxWidth <= 1.0)
@@ -79,7 +105,8 @@ double measureWrappedHeight(const QString &text, const QFont &font, double maxWi
     option.setWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
     option.setAlignment(align);
 
-    const QFontMetricsF fm(font);
+    const QImage &ref = ref72DpiDevice();
+    const QFontMetricsF fm(font, const_cast<QImage *>(&ref));
     const double lineHeight = std::max(fm.height(), font.pointSizeF() * lineHeightFactor);
     double total = 0.0;
     const QStringList paragraphs = text.split('\n');
@@ -88,7 +115,7 @@ double measureWrappedHeight(const QString &text, const QFont &font, double maxWi
             total += lineHeight;
             continue;
         }
-        QTextLayout layout(para, font);
+        QTextLayout layout(para, font, const_cast<QImage *>(&ref));
         layout.setTextOption(option);
         layout.beginLayout();
         while (true) {
@@ -106,14 +133,15 @@ double measureWrappedHeight(const QString &text, const QFont &font, double maxWi
 void drawWrappedText(QPainter *painter, const QString &text, const QFont &font, const QRectF &rect,
                      double lineHeightFactor, const QColor &color, Qt::Alignment align = Qt::AlignLeft) {
     painter->save();
-    painter->setFont(font);
+    const QFont drawFont = fontForDevice(font, painter->device());
+    painter->setFont(drawFont);
     painter->setPen(color);
 
     QTextOption option;
     option.setWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
     option.setAlignment(align);
 
-    const QFontMetricsF fm(font);
+    const QFontMetricsF fm(drawFont, painter->device());
     const double lineHeight = std::max(fm.height(), font.pointSizeF() * lineHeightFactor);
     double y = rect.top();
     const QStringList paragraphs = text.split('\n');
@@ -122,7 +150,7 @@ void drawWrappedText(QPainter *painter, const QString &text, const QFont &font, 
             y += lineHeight;
             continue;
         }
-        QTextLayout layout(para, font);
+        QTextLayout layout(para, drawFont, painter->device());
         layout.setTextOption(option);
         layout.beginLayout();
         while (true) {
@@ -155,9 +183,13 @@ int countWords(const QString &text) {
 
 } // namespace
 
-PaginatedScript paginate(const Screenplay::Document &doc) {
+PaginatedScript paginate(const Screenplay::Document &doc, double baseFontPt) {
     PaginatedScript out;
     out.format = doc.format;
+    out.baseFontPt = std::clamp(baseFontPt, 7.0, 18.0);
+    const double bodyPt = out.baseFontPt;
+    const double headingPt = bodyPt + 0.5;
+    const double parenPt = std::max(6.5, bodyPt - 0.5);
     const Metrics m = metricsFor(doc.format);
     out.pageSizePt = m.pagePt;
     out.titlePage = doc.titlePage;
@@ -233,8 +265,8 @@ PaginatedScript paginate(const Screenplay::Document &doc) {
                     mb.item.pairedWithDialogue = true;
                     const double colWidth = m.bodyWidth() - 104.0;
                     mb.item.height = std::max(
-                        measureWrappedHeight(charName, resolveFont(doc.format, 10.0, true), 92.0, 1.5),
-                        measureWrappedHeight(body, resolveFont(doc.format, 10.0, false), colWidth, 1.5));
+                        measureWrappedHeight(charName, resolveFont(doc.format, bodyPt, true), 92.0, 1.5),
+                        measureWrappedHeight(body, resolveFont(doc.format, bodyPt, false), colWidth, 1.5));
                     mb.spaceBefore = items.isEmpty() ? 0.0 : 8.0;
                     items.push_back(mb);
                     i = j - 1;
@@ -246,7 +278,7 @@ PaginatedScript paginate(const Screenplay::Document &doc) {
             case Screenplay::BlockType::SceneHeading:
                 mb.item.sceneNumber = sceneNumber;
                 mb.item.text = Screenplay::formatDisplayHeading(trimmed, sceneNumber, doc.format);
-                mb.item.height = measureWrappedHeight(mb.item.text, resolveFont(doc.format, 10.5, true),
+                mb.item.height = measureWrappedHeight(mb.item.text, resolveFont(doc.format, headingPt, true),
                                                       m.bodyWidth(), 1.45)
                                + 6.0;
                 mb.spaceBefore = items.isEmpty() ? 0.0 : 20.0;
@@ -254,37 +286,37 @@ PaginatedScript paginate(const Screenplay::Document &doc) {
                 break;
             case Screenplay::BlockType::Action:
                 mb.item.text = trimmed;
-                mb.item.height = measureWrappedHeight(trimmed, resolveFont(doc.format, 10.0), m.bodyWidth(), 1.55);
+                mb.item.height = measureWrappedHeight(trimmed, resolveFont(doc.format, bodyPt), m.bodyWidth(), 1.55);
                 mb.spaceBefore = items.isEmpty() ? 0.0 : 10.0;
                 break;
             case Screenplay::BlockType::Character:
                 mb.item.text = trimmed;
-                mb.item.height = measureWrappedHeight(trimmed, resolveFont(doc.format, 10.0, true), m.bodyWidth(), 1.4);
+                mb.item.height = measureWrappedHeight(trimmed, resolveFont(doc.format, bodyPt, true), m.bodyWidth(), 1.4);
                 mb.spaceBefore = items.isEmpty() ? 0.0 : 10.0;
                 mb.keepWithNext = true;
                 break;
             case Screenplay::BlockType::Parenthetical:
                 mb.item.text = trimmed;
-                mb.item.height = measureWrappedHeight(trimmed, resolveFont(doc.format, 9.5, false, true),
+                mb.item.height = measureWrappedHeight(trimmed, resolveFont(doc.format, parenPt, false, true),
                                                       m.bodyWidth() - 104.0, 1.45);
                 mb.spaceBefore = 4.0;
                 mb.keepWithNext = true;
                 break;
             case Screenplay::BlockType::Dialogue:
                 mb.item.text = trimmed;
-                mb.item.height = measureWrappedHeight(trimmed, resolveFont(doc.format, 10.0),
+                mb.item.height = measureWrappedHeight(trimmed, resolveFont(doc.format, bodyPt),
                                                       m.bodyWidth() - 104.0, 1.5);
                 mb.spaceBefore = 4.0;
                 break;
             case Screenplay::BlockType::Transition:
                 mb.item.text = trimmed;
-                mb.item.height = measureWrappedHeight(trimmed, resolveFont(doc.format, 10.0, true),
+                mb.item.height = measureWrappedHeight(trimmed, resolveFont(doc.format, bodyPt, true),
                                                       m.bodyWidth(), 1.45, Qt::AlignRight);
                 mb.spaceBefore = 16.0;
                 break;
             }
         } else {
-            // Hollywood Final Draft layout (Courier-style 12pt monospace, US Letter).
+            // Hollywood Final Draft layout (Courier-style monospace, US Letter).
             const double prevWasDialogue = !items.isEmpty()
                                          && (items.last().item.type == Screenplay::BlockType::Character
                                              || items.last().item.type == Screenplay::BlockType::Parenthetical
@@ -293,19 +325,19 @@ PaginatedScript paginate(const Screenplay::Document &doc) {
             case Screenplay::BlockType::SceneHeading:
                 mb.item.sceneNumber = sceneNumber;
                 mb.item.text = Screenplay::formatDisplayHeading(trimmed, sceneNumber, doc.format);
-                mb.item.height = measureWrappedHeight(mb.item.text, resolveFont(doc.format, 10.5, true),
+                mb.item.height = measureWrappedHeight(mb.item.text, resolveFont(doc.format, bodyPt, true),
                                                       m.bodyWidth(), 1.25);
                 mb.spaceBefore = items.isEmpty() ? 0.0 : 22.0;
                 mb.keepWithNext = true;
                 break;
             case Screenplay::BlockType::Action:
                 mb.item.text = trimmed;
-                mb.item.height = measureWrappedHeight(trimmed, resolveFont(doc.format, 10.5), m.bodyWidth(), 1.25);
+                mb.item.height = measureWrappedHeight(trimmed, resolveFont(doc.format, bodyPt), m.bodyWidth(), 1.25);
                 mb.spaceBefore = items.isEmpty() ? 0.0 : 12.0;
                 break;
             case Screenplay::BlockType::Character:
                 mb.item.text = trimmed.toUpper();
-                mb.item.height = measureWrappedHeight(mb.item.text, resolveFont(doc.format, 10.5, true),
+                mb.item.height = measureWrappedHeight(mb.item.text, resolveFont(doc.format, bodyPt, true),
                                                       m.bodyWidth() - 150.0, 1.2);
                 mb.spaceBefore = items.isEmpty() ? 0.0 : 14.0;
                 mb.keepWithNext = true;
@@ -317,19 +349,19 @@ PaginatedScript paginate(const Screenplay::Document &doc) {
                 if (!p.endsWith(')'))
                     p += ")";
                 mb.item.text = p;
-                mb.item.height = measureWrappedHeight(p, resolveFont(doc.format, 10.0), 190.0, 1.2);
+                mb.item.height = measureWrappedHeight(p, resolveFont(doc.format, parenPt), 190.0, 1.2);
                 mb.spaceBefore = prevWasDialogue ? 0.0 : 12.0;
                 mb.keepWithNext = true;
                 break;
             }
             case Screenplay::BlockType::Dialogue:
                 mb.item.text = trimmed;
-                mb.item.height = measureWrappedHeight(trimmed, resolveFont(doc.format, 10.5), 252.0, 1.25);
+                mb.item.height = measureWrappedHeight(trimmed, resolveFont(doc.format, bodyPt), 252.0, 1.25);
                 mb.spaceBefore = prevWasDialogue ? 0.0 : 12.0;
                 break;
             case Screenplay::BlockType::Transition:
                 mb.item.text = trimmed.toUpper();
-                mb.item.height = measureWrappedHeight(mb.item.text, resolveFont(doc.format, 10.5),
+                mb.item.height = measureWrappedHeight(mb.item.text, resolveFont(doc.format, bodyPt),
                                                       m.bodyWidth(), 1.25, Qt::AlignRight);
                 mb.spaceBefore = 16.0;
                 break;
@@ -418,33 +450,37 @@ void paintPage(QPainter *painter, const PaginatedScript &script, int pageIndex,
     const QColor muted("#555555");
     const QColor rule("#D6D6D6");
 
+    const double bodyPt = script.baseFontPt;
+    const double headingPt = bodyPt + 0.5;
+    const double parenPt = std::max(6.5, bodyPt - 0.5);
+
     if (page.isTitlePage) {
         const auto &tp = script.titlePage;
         const double w = m.bodyWidth();
         const double centerY = m.pagePt.height() * 0.36;
 
-        QFont titleFont = resolveFont(script.format, script.format == Screenplay::FormatStyle::Korean ? 24.0 : 18.0, true);
+        QFont titleFont = resolveFont(script.format, script.format == Screenplay::FormatStyle::Korean ? bodyPt * 2.2 : bodyPt * 1.8, true);
         drawWrappedText(painter, tp.title.isEmpty() ? QStringLiteral("UNTITLED") : tp.title, titleFont,
                         QRectF(m.left, centerY, w, 120.0), 1.35, ink, Qt::AlignHCenter);
 
         double metaY = centerY + 64.0;
         if (!tp.credit.isEmpty()) {
-            drawWrappedText(painter, tp.credit, resolveFont(script.format, 11.0),
+            drawWrappedText(painter, tp.credit, resolveFont(script.format, bodyPt + 1.0),
                             QRectF(m.left, metaY, w, 40.0), 1.3, muted, Qt::AlignHCenter);
             metaY += 28.0;
         }
         if (!tp.author.isEmpty()) {
-            drawWrappedText(painter, tp.author, resolveFont(script.format, 12.0, true),
+            drawWrappedText(painter, tp.author, resolveFont(script.format, bodyPt + 2.0, true),
                             QRectF(m.left, metaY, w, 60.0), 1.35, ink, Qt::AlignHCenter);
         }
 
         double bottomY = m.pagePt.height() - m.bottom - 72.0;
         if (!tp.draftDate.isEmpty()) {
-            drawWrappedText(painter, tp.draftDate, resolveFont(script.format, 10.0),
+            drawWrappedText(painter, tp.draftDate, resolveFont(script.format, bodyPt),
                             QRectF(m.left, bottomY, w, 40.0), 1.3, muted, Qt::AlignLeft);
         }
         if (!tp.contact.isEmpty()) {
-            drawWrappedText(painter, tp.contact, resolveFont(script.format, 9.5),
+            drawWrappedText(painter, tp.contact, resolveFont(script.format, parenPt),
                             QRectF(m.left, bottomY - 12.0, w, 72.0), 1.3, muted, Qt::AlignRight);
         }
 
@@ -454,7 +490,7 @@ void paintPage(QPainter *painter, const PaginatedScript &script, int pageIndex,
 
     // Standard screenplay page number at top-right (pages 2+).
     if (page.pageNumber >= 2) {
-        QFont numFont = resolveFont(script.format, 10.0);
+        QFont numFont = resolveFont(script.format, bodyPt);
         drawWrappedText(painter, QString("%1.").arg(page.pageNumber), numFont,
                         QRectF(m.left, 34.0, m.bodyWidth(), 20.0), 1.0, muted, Qt::AlignRight);
     }
@@ -462,68 +498,68 @@ void paintPage(QPainter *painter, const PaginatedScript &script, int pageIndex,
     for (const PlacedItem &item : page.items) {
         if (script.format == Screenplay::FormatStyle::Korean) {
             if (item.pairedWithDialogue) {
-                drawWrappedText(painter, item.characterLabel, resolveFont(script.format, 10.0, true),
+                drawWrappedText(painter, item.characterLabel, resolveFont(script.format, bodyPt, true),
                                 QRectF(m.left, item.y, 92.0, item.height + 8.0), 1.5, ink, Qt::AlignLeft);
-                drawWrappedText(painter, item.text, resolveFont(script.format, 10.0),
+                drawWrappedText(painter, item.text, resolveFont(script.format, bodyPt),
                                 QRectF(m.left + 104.0, item.y, m.bodyWidth() - 104.0, item.height + 8.0),
                                 1.5, ink, Qt::AlignLeft);
                 continue;
             }
             switch (item.type) {
             case Screenplay::BlockType::SceneHeading:
-                drawWrappedText(painter, item.text, resolveFont(script.format, 10.5, true),
+                drawWrappedText(painter, item.text, resolveFont(script.format, headingPt, true),
                                 QRectF(m.left, item.y, m.bodyWidth(), item.height + 4.0), 1.45, ink);
                 painter->setPen(QPen(rule, 0.75));
                 painter->drawLine(QPointF(m.left, item.y + item.height - 2.0),
                                   QPointF(m.left + m.bodyWidth(), item.y + item.height - 2.0));
                 break;
             case Screenplay::BlockType::Action:
-                drawWrappedText(painter, item.text, resolveFont(script.format, 10.0),
+                drawWrappedText(painter, item.text, resolveFont(script.format, bodyPt),
                                 QRectF(m.left, item.y, m.bodyWidth(), item.height + 4.0), 1.55, ink);
                 break;
             case Screenplay::BlockType::Character:
-                drawWrappedText(painter, item.text, resolveFont(script.format, 10.0, true),
+                drawWrappedText(painter, item.text, resolveFont(script.format, bodyPt, true),
                                 QRectF(m.left, item.y, m.bodyWidth(), item.height + 4.0), 1.4, ink);
                 break;
             case Screenplay::BlockType::Parenthetical:
-                drawWrappedText(painter, item.text, resolveFont(script.format, 9.5, false, true),
+                drawWrappedText(painter, item.text, resolveFont(script.format, parenPt, false, true),
                                 QRectF(m.left + 104.0, item.y, m.bodyWidth() - 104.0, item.height + 4.0),
                                 1.45, muted);
                 break;
             case Screenplay::BlockType::Dialogue:
-                drawWrappedText(painter, item.text, resolveFont(script.format, 10.0),
+                drawWrappedText(painter, item.text, resolveFont(script.format, bodyPt),
                                 QRectF(m.left + 104.0, item.y, m.bodyWidth() - 104.0, item.height + 4.0),
                                 1.5, ink);
                 break;
             case Screenplay::BlockType::Transition:
-                drawWrappedText(painter, item.text, resolveFont(script.format, 10.0, true),
+                drawWrappedText(painter, item.text, resolveFont(script.format, bodyPt, true),
                                 QRectF(m.left, item.y, m.bodyWidth(), item.height + 4.0), 1.45, ink, Qt::AlignRight);
                 break;
             }
         } else {
             switch (item.type) {
             case Screenplay::BlockType::SceneHeading:
-                drawWrappedText(painter, item.text, resolveFont(script.format, 10.5, true),
+                drawWrappedText(painter, item.text, resolveFont(script.format, bodyPt, true),
                                 QRectF(m.left, item.y, m.bodyWidth(), item.height + 4.0), 1.25, ink);
                 break;
             case Screenplay::BlockType::Action:
-                drawWrappedText(painter, item.text, resolveFont(script.format, 10.5),
+                drawWrappedText(painter, item.text, resolveFont(script.format, bodyPt),
                                 QRectF(m.left, item.y, m.bodyWidth(), item.height + 4.0), 1.25, ink);
                 break;
             case Screenplay::BlockType::Character:
-                drawWrappedText(painter, item.text, resolveFont(script.format, 10.5, true),
+                drawWrappedText(painter, item.text, resolveFont(script.format, bodyPt, true),
                                 QRectF(m.left + 150.0, item.y, m.bodyWidth() - 150.0, item.height + 4.0), 1.2, ink);
                 break;
             case Screenplay::BlockType::Parenthetical:
-                drawWrappedText(painter, item.text, resolveFont(script.format, 10.0),
+                drawWrappedText(painter, item.text, resolveFont(script.format, parenPt),
                                 QRectF(m.left + 112.0, item.y, 190.0, item.height + 4.0), 1.2, muted);
                 break;
             case Screenplay::BlockType::Dialogue:
-                drawWrappedText(painter, item.text, resolveFont(script.format, 10.5),
+                drawWrappedText(painter, item.text, resolveFont(script.format, bodyPt),
                                 QRectF(m.left + 72.0, item.y, 252.0, item.height + 4.0), 1.25, ink);
                 break;
             case Screenplay::BlockType::Transition:
-                drawWrappedText(painter, item.text, resolveFont(script.format, 10.5),
+                drawWrappedText(painter, item.text, resolveFont(script.format, bodyPt),
                                 QRectF(m.left, item.y, m.bodyWidth() - 4.0, item.height + 4.0), 1.25, ink,
                                 Qt::AlignRight);
                 break;
@@ -534,7 +570,8 @@ void paintPage(QPainter *painter, const PaginatedScript &script, int pageIndex,
     painter->restore();
 }
 
-bool exportPdf(const Screenplay::Document &doc, const QString &path, QString *errorOut) {
+bool exportPdf(const Screenplay::Document &doc, const QString &path, QString *errorOut,
+               double baseFontPt) {
     QSaveFile file(path);
     file.setDirectWriteFallback(false);
     if (!file.open(QIODevice::WriteOnly)) {
@@ -543,7 +580,7 @@ bool exportPdf(const Screenplay::Document &doc, const QString &path, QString *er
         return false;
     }
 
-    const PaginatedScript script = paginate(doc);
+    const PaginatedScript script = paginate(doc, baseFontPt);
     QPdfWriter writer(&file);
     writer.setCreator("KongMovie");
     writer.setTitle(doc.titlePage.title.isEmpty() ? QStringLiteral("Screenplay") : doc.titlePage.title);

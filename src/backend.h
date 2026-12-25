@@ -54,6 +54,8 @@ class Backend : public QObject {
     Q_PROPERTY(int activeBlockType READ activeBlockType NOTIFY activeBlockChanged)
     Q_PROPERTY(int activeSceneIndex READ activeSceneIndex NOTIFY activeBlockChanged)
     Q_PROPERTY(int format READ format WRITE setFormat NOTIFY formatChanged)
+    Q_PROPERTY(int fontSize READ fontSize WRITE setFontSize NOTIFY fontSizeChanged)
+    Q_PROPERTY(int editorFontSize READ editorFontSize NOTIFY fontSizeChanged)
     Q_PROPERTY(bool dirty READ dirty NOTIFY dirtyChanged)
     Q_PROPERTY(QString filePath READ filePath NOTIFY fileChanged)
     Q_PROPERTY(QString fileName READ fileName NOTIFY fileChanged)
@@ -100,6 +102,9 @@ public:
     int activeSceneIndex() const;
     int format() const { return static_cast<int>(m_doc.format); }
     void setFormat(int format);
+    int fontSize() const { return m_fontSize; }
+    void setFontSize(int pt);
+    int editorFontSize() const;
     bool dirty() const { return m_dirty; }
     QString filePath() const { return m_filePath; }
     QString fileName() const;
@@ -147,6 +152,9 @@ public:
     Q_INVOKABLE void updateBlockText(int index, const QString &text);
     Q_INVOKABLE void setBlockType(int index, int type);
     Q_INVOKABLE void toggleFormat();
+    Q_INVOKABLE void increaseFontSize();
+    Q_INVOKABLE void decreaseFontSize();
+    Q_INVOKABLE void resetFontSize();
     Q_INVOKABLE void handleEnter(int index, int cursorPos, const QString &currentText);
     Q_INVOKABLE void handleTab(int index, bool reverse = false);
     Q_INVOKABLE void handleBackspaceAtStart(int index, const QString &currentText);
@@ -168,6 +176,7 @@ signals:
     void scenesChanged();
     void activeBlockChanged();
     void formatChanged();
+    void fontSizeChanged();
     void dirtyChanged();
     void fileChanged();
     void undoStateChanged();
@@ -210,6 +219,7 @@ private:
     QString m_savedFountain;
     bool m_dirty = false;
     int m_activeBlock = 0;
+    int m_fontSize = 10;
 
     QVector<Screenplay::Document> m_undoStack;
     QVector<Screenplay::Document> m_redoStack;

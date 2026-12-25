@@ -5,12 +5,17 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QSaveFile>
+#include <QSettings>
 #include <QVariantMap>
 #include <algorithm>
+#include <cmath>
 
 namespace {
 constexpr int kMaxUndoSnapshots = 100;
 constexpr qint64 kUndoCoalesceMs = 900;
+constexpr int kDefaultFontPt = 10;
+constexpr int kMinFontPt = 7;
+constexpr int kMaxFontPt = 18;
 } // namespace
 
 BlockModel::BlockModel(QObject *parent) : QAbstractListModel(parent) {}
@@ -143,6 +148,9 @@ void BlockModel::recomputeSceneNumbers() {
 
 Backend::Backend(FilePicker *picker, Screenplay::FormatStyle defaultFormat, QObject *parent)
     : QObject(parent), m_picker(picker ? picker : new PortalFilePicker(this)), m_defaultFormat(defaultFormat) {
+    QSettings settings("kongmovie", "kongmovie");
+    m_fontSize = std::clamp(settings.value("fontSize", kDefaultFontPt).toInt(), kMinFontPt, kMaxFontPt);
+
     m_statusClearTimer.setSingleShot(true);
     m_statusClearTimer.setInterval(4500);
     connect(&m_statusClearTimer, &QTimer::timeout, this, [this] {
@@ -205,6 +213,33 @@ void Backend::toggleFormat() {
     setFormat(m_doc.format == Screenplay::FormatStyle::Korean
                   ? static_cast<int>(Screenplay::FormatStyle::Hollywood)
                   : static_cast<int>(Screenplay::FormatStyle::Korean));
+}
+
+void Backend::setFontSize(int pt) {
+    const int clamped = std::clamp(pt, kMinFontPt, kMaxFontPt);
+    if (m_fontSize == clamped)
+        return;
+    m_fontSize = clamped;
+    QSettings settings("kongmovie", "kongmovie");
+    settings.setValue("fontSize", m_fontSize);
+    emit fontSizeChanged();
+    rebuildDerivedState();
+}
+
+int Backend::editorFontSize() const {
+    return std::max(10, static_cast<int>(std::lround(m_fontSize * 1.4)));
+}
+
+void Backend::increaseFontSize() {
+    setFontSize(m_fontSize + 1);
+}
+
+void Backend::decreaseFontSize() {
+    setFontSize(m_fontSize - 1);
+}
+
+void Backend::resetFontSize() {
+    setFontSize(kDefaultFontPt);
 }
 
 QString Backend::fileName() const {
@@ -330,7 +365,7 @@ bool Backend::exportPdfToFile(const QString &path) {
         return false;
     syncDocumentFromModel();
     QString err;
-    if (!ScreenplayPrinter::exportPdf(m_doc, path, &err)) {
+    if (!ScreenplayPrinter::exportPdf(m_doc, path, &err, m_fontSize)) {
         setStatus(StatusKind::ExportFailed, err, true);
         return false;
     }
@@ -682,7 +717,7 @@ void Backend::syncDocumentFromModel() {
 
 void Backend::rebuildDerivedState() {
     syncDocumentFromModel();
-    m_paginated = ScreenplayPrinter::paginate(m_doc);
+    m_paginated = ScreenplayPrinter::paginate(m_doc, m_fontSize);
 
     QVariantList sceneList;
     int num = 0;

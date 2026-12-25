@@ -104,6 +104,9 @@ ApplicationWindow {
     Shortcut { sequence: "Ctrl+Shift+F"; onActivated: backend.toggleFormat() }
     Shortcut { sequence: "Ctrl+B"; onActivated: win.showNavigator = !win.showNavigator }
     Shortcut { sequence: "Ctrl+T"; onActivated: titleDialog.open() }
+    Shortcut { sequences: ["Ctrl++", "Ctrl+="]; onActivated: backend.increaseFontSize() }
+    Shortcut { sequence: "Ctrl+-"; onActivated: backend.decreaseFontSize() }
+    Shortcut { sequence: "Ctrl+0"; onActivated: backend.resetFontSize() }
     Shortcut { sequences: [StandardKey.Undo]; enabled: !win.modalOpen; onActivated: backend.undo() }
     Shortcut { sequences: [StandardKey.Redo]; enabled: !win.modalOpen; onActivated: backend.redo() }
     Shortcut { sequence: "Ctrl+1"; enabled: !win.modalOpen; onActivated: backend.setBlockType(backend.activeBlock, 0) }
@@ -583,6 +586,53 @@ ApplicationWindow {
                                         font.pixelSize: 11
                                         color: win.mutedColor
                                     }
+
+                                    Rectangle {
+                                        Layout.preferredWidth: 1
+                                        Layout.preferredHeight: 16
+                                        color: win.dividerColor
+                                    }
+
+                                    RowLayout {
+                                        spacing: 2
+
+                                        ToolButton {
+                                            objectName: "previewFontDecBtn"
+                                            implicitWidth: 26
+                                            implicitHeight: 26
+                                            padding: 0
+                                            focusPolicy: Qt.NoFocus
+                                            enabled: backend.fontSize > 7
+                                            text: "−"
+                                            font.pixelSize: 14
+                                            onClicked: backend.decreaseFontSize()
+                                            ToolTip.visible: hovered
+                                            ToolTip.delay: 400
+                                            ToolTip.text: qsTr("Decrease font size (Ctrl+-)")
+                                        }
+                                        Label {
+                                            objectName: "previewFontSizeLabel"
+                                            text: backend.fontSize + "pt"
+                                            font.pixelSize: 11
+                                            font.bold: true
+                                            Layout.preferredWidth: 34
+                                            horizontalAlignment: Text.AlignHCenter
+                                        }
+                                        ToolButton {
+                                            objectName: "previewFontIncBtn"
+                                            implicitWidth: 26
+                                            implicitHeight: 26
+                                            padding: 0
+                                            focusPolicy: Qt.NoFocus
+                                            enabled: backend.fontSize < 18
+                                            text: "+"
+                                            font.pixelSize: 14
+                                            onClicked: backend.increaseFontSize()
+                                            ToolTip.visible: hovered
+                                            ToolTip.delay: 400
+                                            ToolTip.text: qsTr("Increase font size (Ctrl++)")
+                                        }
+                                    }
                                 }
 
                                 Rectangle {
@@ -654,7 +704,45 @@ ApplicationWindow {
                         font.bold: backend.statusIsError
                         color: backend.statusIsError ? (theme.colors.red || "#f7768e") : theme.foreground
                         elide: Text.ElideRight
-                        Layout.maximumWidth: 360
+                        Layout.maximumWidth: 320
+                    }
+
+                    RowLayout {
+                        spacing: 0
+
+                        ToolButton {
+                            implicitWidth: 22
+                            implicitHeight: 22
+                            padding: 0
+                            focusPolicy: Qt.NoFocus
+                            enabled: backend.fontSize > 7
+                            text: "−"
+                            font.pixelSize: 12
+                            onClicked: backend.decreaseFontSize()
+                            ToolTip.visible: hovered
+                            ToolTip.delay: 400
+                            ToolTip.text: qsTr("Decrease font size (Ctrl+-)")
+                        }
+                        Label {
+                            text: backend.fontSize + "pt"
+                            font.pixelSize: 11
+                            color: win.mutedColor
+                            Layout.preferredWidth: 32
+                            horizontalAlignment: Text.AlignHCenter
+                        }
+                        ToolButton {
+                            implicitWidth: 22
+                            implicitHeight: 22
+                            padding: 0
+                            focusPolicy: Qt.NoFocus
+                            enabled: backend.fontSize < 18
+                            text: "+"
+                            font.pixelSize: 12
+                            onClicked: backend.increaseFontSize()
+                            ToolTip.visible: hovered
+                            ToolTip.delay: 400
+                            ToolTip.text: qsTr("Increase font size (Ctrl++)")
+                        }
                     }
 
                     Label {
@@ -699,6 +787,7 @@ ApplicationWindow {
                     { keys: "Ctrl+1 … Ctrl+6", action: qsTr("Scene, Action, Character, Paren., Dialogue, Transition") },
                     { keys: "Ctrl+Shift+F", action: qsTr("Switch Hollywood / Korean format") },
                     { keys: "Ctrl+P", action: qsTr("Toggle print preview") },
+                    { keys: "Ctrl++ / - / 0", action: qsTr("Increase / decrease / reset font size") },
                     { keys: "Ctrl+B", action: qsTr("Toggle scene navigator") },
                     { keys: "Ctrl+T", action: qsTr("Edit title page") },
                     { keys: "Ctrl+N / O / S", action: qsTr("New / Open / Save Fountain file") },

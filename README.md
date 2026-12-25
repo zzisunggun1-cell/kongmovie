@@ -23,6 +23,7 @@ Final Draft-inspired screenplay writer for Omarchy, supporting both **Hollywood*
 | `Ctrl+1` … `Ctrl+6` | Set block type (Scene, Action, Character, Parenthetical, Dialogue, Transition) |
 | `Ctrl+Shift+F` | Switch Hollywood / Korean format |
 | `Ctrl+P` / `Ctrl+Shift+P` | Toggle Print Preview |
+| `Ctrl++` / `Ctrl+-` / `Ctrl+0` | Increase / decrease / reset font size |
 | `Ctrl+B` | Toggle Scene Navigator |
 | `Ctrl+T` | Edit Title Page metadata |
 | `Ctrl+N` / `Ctrl+O` / `Ctrl+S` | New / Open / Save `.fountain` file |

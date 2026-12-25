@@ -663,6 +663,22 @@ private slots:
         QVERIFY(previewLabel);
         QTRY_VERIFY(previewLabel->property("text").toString().contains("Page 1"));
 
+        // Adjust font size via preview buttons and keyboard shortcuts.
+        const int initialPt = backend.fontSize();
+        auto *incBtn = item(window->contentItem(), "previewFontIncBtn");
+        auto *decBtn = item(window->contentItem(), "previewFontDecBtn");
+        QVERIFY(incBtn && decBtn);
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
+                          incBtn->mapToScene(QPointF(incBtn->width() / 2, incBtn->height() / 2)).toPoint());
+        QCOMPARE(backend.fontSize(), initialPt + 1);
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
+                          decBtn->mapToScene(QPointF(decBtn->width() / 2, decBtn->height() / 2)).toPoint());
+        QCOMPARE(backend.fontSize(), initialPt);
+        QTest::keyClick(window, Qt::Key_Equal, Qt::ControlModifier);
+        QCOMPARE(backend.fontSize(), initialPt + 1);
+        QTest::keyClick(window, Qt::Key_0, Qt::ControlModifier);
+        QCOMPARE(backend.fontSize(), 10);
+
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
         QCoreApplication::removeTranslator(&translator);
     }
