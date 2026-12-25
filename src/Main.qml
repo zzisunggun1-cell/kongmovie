@@ -1,0 +1,830 @@
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Controls.Material
+import QtQuick.Layouts
+import KongMovie 1.0
+
+ApplicationWindow {
+    id: win
+    width: 1180
+    height: 760
+    minimumWidth: 780
+    minimumHeight: 520
+    visible: true
+    title: (backend.dirty ? "• " : "") + backend.fileName + " — " + qsTr("KongMovie")
+    color: theme.background
+
+    Material.theme: theme.light ? Material.Light : Material.Dark
+    Material.accent: theme.accent
+    Material.background: theme.background
+    Material.foreground: theme.foreground
+
+    readonly property bool rightToLeft: Qt.application.layoutDirection === Qt.RightToLeft
+    readonly property color chromeColor: theme.light ? Qt.darker(theme.background, 1.04) : Qt.lighter(theme.background, 1.15)
+    readonly property color paperColor: theme.light ? "#FFFFFF" : Qt.lighter(theme.background, 1.08)
+    readonly property color dividerColor: theme.colors.selection || (theme.light ? "#d8d8d8" : "#2f2f35")
+    readonly property color mutedColor: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, theme.light ? 0.62 : 0.60)
+
+    property bool showNavigator: true
+    property int mode: 0 // 0 = Editor, 1 = Print Preview
+    property int previewPage: 0
+    property string pendingAction: ""
+
+    readonly property bool modalOpen: helpPopup.opened || titleDialog.opened || unsavedDialog.opened
+
+    function guardUnsaved(actionName) {
+        if (!backend.dirty) {
+            runAction(actionName)
+            return
+        }
+        pendingAction = actionName
+        unsavedDialog.open()
+    }
+
+    function runAction(actionName) {
+        if (actionName === "new")
+            backend.newDocument()
+        else if (actionName === "open")
+            backend.openWithDialog()
+        else if (actionName === "quit")
+            Qt.quit()
+    }
+
+    function elementLabel(typeInt) {
+        switch (typeInt) {
+        case 0: return qsTr("Scene")
+        case 1: return qsTr("Action")
+        case 2: return qsTr("Character")
+        case 3: return qsTr("Parenthetical")
+        case 4: return qsTr("Dialogue")
+        case 5: return qsTr("Transition")
+        default: return qsTr("Action")
+        }
+    }
+
+    function nextHintText(typeInt) {
+        switch (typeInt) {
+        case 0: return qsTr("Enter: Action  ·  Tab: Transition")
+        case 1: return qsTr("Enter: Action  ·  Tab: Character")
+        case 2: return qsTr("Enter: Dialogue  ·  Tab: Parenthetical")
+        case 3: return qsTr("Enter: Dialogue  ·  Tab: Dialogue")
+        case 4: return qsTr("Enter: Action  ·  Tab: Character")
+        case 5: return qsTr("Enter: Scene  ·  Tab: Scene")
+        default: return ""
+        }
+    }
+
+    // Clamp preview page when document shrinks.
+    Connections {
+        target: backend
+        function onPreviewChanged() {
+            if (win.previewPage >= backend.previewPageCount)
+                win.previewPage = Math.max(0, backend.previewPageCount - 1)
+        }
+    }
+
+    onClosing: (close) => {
+        if (backend.dirty && pendingAction !== "forceQuit") {
+            close.accepted = false
+            pendingAction = "quit"
+            unsavedDialog.open()
+        }
+    }
+
+    // Keyboard shortcuts (Ctrl-based because users type inside the editor).
+    // StandardKey.HelpContents already includes F1 on Linux, so don't register F1 twice.
+    Shortcut { sequences: [StandardKey.HelpContents, "Ctrl+?"]; onActivated: helpPopup.opened ? helpPopup.close() : helpPopup.open() }
+    Shortcut { sequence: "Ctrl+Q"; onActivated: win.guardUnsaved("quit") }
+    Shortcut { sequence: "Ctrl+N"; onActivated: win.guardUnsaved("new") }
+    Shortcut { sequence: "Ctrl+O"; onActivated: win.guardUnsaved("open") }
+    Shortcut { sequence: "Ctrl+S"; onActivated: backend.saveWithDialog() }
+    Shortcut { sequence: "Ctrl+Shift+S"; onActivated: backend.saveAsWithDialog() }
+    Shortcut { sequence: "Ctrl+E"; onActivated: backend.exportPdfWithDialog() }
+    Shortcut { sequences: ["Ctrl+P", "Ctrl+Shift+P"]; onActivated: win.mode = (win.mode === 0 ? 1 : 0) }
+    Shortcut { sequence: "Ctrl+Shift+F"; onActivated: backend.toggleFormat() }
+    Shortcut { sequence: "Ctrl+B"; onActivated: win.showNavigator = !win.showNavigator }
+    Shortcut { sequence: "Ctrl+T"; onActivated: titleDialog.open() }
+    Shortcut { sequences: [StandardKey.Undo]; enabled: !win.modalOpen; onActivated: backend.undo() }
+    Shortcut { sequences: [StandardKey.Redo]; enabled: !win.modalOpen; onActivated: backend.redo() }
+    Shortcut { sequence: "Ctrl+1"; enabled: !win.modalOpen; onActivated: backend.setBlockType(backend.activeBlock, 0) }
+    Shortcut { sequence: "Ctrl+2"; enabled: !win.modalOpen; onActivated: backend.setBlockType(backend.activeBlock, 1) }
+    Shortcut { sequence: "Ctrl+3"; enabled: !win.modalOpen; onActivated: backend.setBlockType(backend.activeBlock, 2) }
+    Shortcut { sequence: "Ctrl+4"; enabled: !win.modalOpen; onActivated: backend.setBlockType(backend.activeBlock, 3) }
+    Shortcut { sequence: "Ctrl+5"; enabled: !win.modalOpen; onActivated: backend.setBlockType(backend.activeBlock, 4) }
+    Shortcut { sequence: "Ctrl+6"; enabled: !win.modalOpen; onActivated: backend.setBlockType(backend.activeBlock, 5) }
+
+    Item {
+        anchors.fill: parent
+        LayoutMirroring.enabled: win.rightToLeft
+        LayoutMirroring.childrenInherit: true
+
+        ColumnLayout {
+            anchors.fill: parent
+            spacing: 0
+
+            // Top toolbar
+            Rectangle {
+                Layout.fillWidth: true
+                Layout.preferredHeight: 48
+                color: win.chromeColor
+
+                RowLayout {
+                    anchors.fill: parent
+                    anchors.leftMargin: 10
+                    anchors.rightMargin: 10
+                    spacing: 8
+
+                    ToolButton {
+                        objectName: "toggleNavButton"
+                        implicitWidth: 32
+                        implicitHeight: 32
+                        padding: 0
+                        focusPolicy: Qt.NoFocus
+                        text: "☰"
+                        onClicked: win.showNavigator = !win.showNavigator
+                        ToolTip.visible: hovered
+                        ToolTip.delay: 400
+                        ToolTip.text: qsTr("Toggle scene navigator (Ctrl+B)")
+                    }
+
+                    // Document title & dirty marker
+                    RowLayout {
+                        Layout.maximumWidth: 260
+                        spacing: 6
+
+                        Rectangle {
+                            Layout.preferredWidth: 7
+                            Layout.preferredHeight: 7
+                            radius: 4
+                            color: theme.accent
+                            visible: backend.dirty
+                        }
+                        Label {
+                            Layout.fillWidth: true
+                            text: backend.fileName
+                            font.pixelSize: 13
+                            font.bold: true
+                            elide: Text.ElideMiddle
+                            horizontalAlignment: Text.AlignLeft
+                        }
+                    }
+
+                    Item { Layout.fillWidth: true }
+
+                    // Format switch: Hollywood / Korean
+                    Rectangle {
+                        Layout.preferredHeight: 30
+                        Layout.preferredWidth: formatRow.implicitWidth + 6
+                        radius: Math.min(4, theme.radius)
+                        color: theme.background
+                        border.color: win.dividerColor
+
+                        RowLayout {
+                            id: formatRow
+                            anchors.fill: parent
+                            anchors.margins: 3
+                            spacing: 2
+
+                            Rectangle {
+                                objectName: "hollywoodFormatBtn"
+                                Layout.fillHeight: true
+                                Layout.preferredWidth: hollywoodLabel.implicitWidth + 22
+                                radius: Math.min(3, theme.radius)
+                                color: backend.format === 0 ? theme.accent : (hollywoodMouse.containsMouse ? Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.08) : "transparent")
+
+                                Label {
+                                    id: hollywoodLabel
+                                    anchors.centerIn: parent
+                                    text: qsTr("Hollywood")
+                                    font.pixelSize: 11
+                                    font.bold: backend.format === 0
+                                    color: backend.format === 0 ? theme.accentForeground : theme.foreground
+                                }
+                                MouseArea {
+                                    id: hollywoodMouse
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    onClicked: backend.setFormat(0)
+                                }
+                            }
+                            Rectangle {
+                                objectName: "koreanFormatBtn"
+                                Layout.fillHeight: true
+                                Layout.preferredWidth: koreanLabel.implicitWidth + 22
+                                radius: Math.min(3, theme.radius)
+                                color: backend.format === 1 ? theme.accent : (koreanMouse.containsMouse ? Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.08) : "transparent")
+
+                                Label {
+                                    id: koreanLabel
+                                    anchors.centerIn: parent
+                                    text: qsTr("Korean")
+                                    font.pixelSize: 11
+                                    font.bold: backend.format === 1
+                                    color: backend.format === 1 ? theme.accentForeground : theme.foreground
+                                }
+                                MouseArea {
+                                    id: koreanMouse
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    onClicked: backend.setFormat(1)
+                                }
+                            }
+                        }
+                    }
+
+                    // View mode switch: Write / Preview
+                    Rectangle {
+                        Layout.preferredHeight: 30
+                        Layout.preferredWidth: modeRow.implicitWidth + 6
+                        radius: Math.min(4, theme.radius)
+                        color: theme.background
+                        border.color: win.dividerColor
+
+                        RowLayout {
+                            id: modeRow
+                            anchors.fill: parent
+                            anchors.margins: 3
+                            spacing: 2
+
+                            Rectangle {
+                                objectName: "editModeBtn"
+                                Layout.fillHeight: true
+                                Layout.preferredWidth: editLabel.implicitWidth + 22
+                                radius: Math.min(3, theme.radius)
+                                color: win.mode === 0 ? theme.accent : (editMouse.containsMouse ? Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.08) : "transparent")
+
+                                Label {
+                                    id: editLabel
+                                    anchors.centerIn: parent
+                                    text: qsTr("Write")
+                                    font.pixelSize: 11
+                                    font.bold: win.mode === 0
+                                    color: win.mode === 0 ? theme.accentForeground : theme.foreground
+                                }
+                                MouseArea {
+                                    id: editMouse
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    onClicked: win.mode = 0
+                                }
+                            }
+                            Rectangle {
+                                objectName: "previewModeBtn"
+                                Layout.fillHeight: true
+                                Layout.preferredWidth: previewLabel.implicitWidth + 22
+                                radius: Math.min(3, theme.radius)
+                                color: win.mode === 1 ? theme.accent : (previewMouse.containsMouse ? Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.08) : "transparent")
+
+                                Label {
+                                    id: previewLabel
+                                    anchors.centerIn: parent
+                                    text: qsTr("Preview")
+                                    font.pixelSize: 11
+                                    font.bold: win.mode === 1
+                                    color: win.mode === 1 ? theme.accentForeground : theme.foreground
+                                }
+                                MouseArea {
+                                    id: previewMouse
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    onClicked: win.mode = 1
+                                }
+                            }
+                        }
+                    }
+
+                    Item { Layout.fillWidth: true }
+
+                    // Primary file & utility buttons
+                    ToolButton {
+                        focusPolicy: Qt.NoFocus
+                        text: qsTr("Title")
+                        font.pixelSize: 12
+                        onClicked: titleDialog.open()
+                        ToolTip.visible: hovered
+                        ToolTip.delay: 400
+                        ToolTip.text: qsTr("Edit title page (Ctrl+T)")
+                    }
+                    ToolButton {
+                        focusPolicy: Qt.NoFocus
+                        text: qsTr("Open")
+                        font.pixelSize: 12
+                        onClicked: win.guardUnsaved("open")
+                        ToolTip.visible: hovered
+                        ToolTip.delay: 400
+                        ToolTip.text: qsTr("Open screenplay (Ctrl+O)")
+                    }
+                    ToolButton {
+                        focusPolicy: Qt.NoFocus
+                        text: qsTr("Save")
+                        font.pixelSize: 12
+                        onClicked: backend.saveWithDialog()
+                        ToolTip.visible: hovered
+                        ToolTip.delay: 400
+                        ToolTip.text: qsTr("Save Fountain file (Ctrl+S)")
+                    }
+                    Button {
+                        id: pdfBtn
+                        objectName: "exportPdfBtn"
+                        implicitHeight: 30
+                        leftPadding: 14
+                        rightPadding: 14
+                        topPadding: 0
+                        bottomPadding: 0
+                        highlighted: true
+                        Material.roundedScale: theme.radius
+                        focusPolicy: Qt.NoFocus
+                        text: qsTr("PDF")
+                        onClicked: backend.exportPdfWithDialog()
+                        background: Rectangle {
+                            implicitHeight: 30
+                            radius: Math.min(4, theme.radius)
+                            color: pdfBtn.pressed ? Qt.darker(theme.accent, 1.12)
+                                 : (pdfBtn.hovered ? Qt.lighter(theme.accent, 1.08) : theme.accent)
+                        }
+                        contentItem: Label {
+                            text: pdfBtn.text
+                            font.pixelSize: 12
+                            font.bold: true
+                            color: theme.accentForeground
+                            horizontalAlignment: Text.AlignHCenter
+                            verticalAlignment: Text.AlignVCenter
+                        }
+                    }
+                    ToolButton {
+                        implicitWidth: 30
+                        implicitHeight: 30
+                        padding: 0
+                        focusPolicy: Qt.NoFocus
+                        text: "?"
+                        font.bold: true
+                        onClicked: helpPopup.opened ? helpPopup.close() : helpPopup.open()
+                        ToolTip.visible: hovered
+                        ToolTip.delay: 400
+                        ToolTip.text: qsTr("Keyboard shortcuts (F1)")
+                    }
+                }
+
+                Rectangle {
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.bottom: parent.bottom
+                    height: 1
+                    color: win.dividerColor
+                }
+            }
+
+            // Main two-pane workspace
+            RowLayout {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                spacing: 0
+
+                SceneNavigator {
+                    Layout.preferredWidth: 244
+                    Layout.fillHeight: true
+                    visible: win.showNavigator
+                    rightToLeft: win.rightToLeft
+                }
+
+                StackLayout {
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    currentIndex: win.mode
+
+                    // Page 0: Screenplay Editor
+                    Item {
+                        ColumnLayout {
+                            anchors.fill: parent
+                            spacing: 0
+
+                            // Element-type strip (Final Draft style)
+                            Rectangle {
+                                Layout.fillWidth: true
+                                Layout.preferredHeight: 36
+                                color: theme.background
+
+                                RowLayout {
+                                    anchors.centerIn: parent
+                                    spacing: 4
+
+                                    Repeater {
+                                        model: [
+                                            { id: 0, label: qsTr("Scene"), key: "1" },
+                                            { id: 1, label: qsTr("Action"), key: "2" },
+                                            { id: 2, label: qsTr("Character"), key: "3" },
+                                            { id: 3, label: qsTr("Parenthetical"), key: "4" },
+                                            { id: 4, label: qsTr("Dialogue"), key: "5" },
+                                            { id: 5, label: qsTr("Transition"), key: "6" }
+                                        ]
+                                        delegate: Rectangle {
+                                            required property var modelData
+                                            readonly property bool selected: backend.activeBlockType === modelData.id
+                                            implicitHeight: 24
+                                            implicitWidth: chipRow.implicitWidth + 14
+                                            radius: Math.min(4, theme.radius)
+                                            color: selected
+                                                   ? Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b, 0.22)
+                                                   : (chipMouse.containsMouse ? Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.06) : "transparent")
+                                            border.color: selected ? theme.accent : "transparent"
+
+                                            RowLayout {
+                                                id: chipRow
+                                                anchors.centerIn: parent
+                                                spacing: 4
+
+                                                Label {
+                                                    text: modelData.label
+                                                    font.pixelSize: 11
+                                                    font.bold: selected
+                                                    color: selected ? theme.foreground : win.mutedColor
+                                                }
+                                                Label {
+                                                    text: modelData.key
+                                                    font.pixelSize: 9
+                                                    color: win.mutedColor
+                                                    opacity: 0.7
+                                                }
+                                            }
+
+                                            MouseArea {
+                                                id: chipMouse
+                                                anchors.fill: parent
+                                                hoverEnabled: true
+                                                onClicked: {
+                                                    backend.setBlockType(backend.activeBlock, modelData.id)
+                                                    backend.requestFocus(backend.activeBlock, -1)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                Rectangle {
+                                    anchors.left: parent.left
+                                    anchors.right: parent.right
+                                    anchors.bottom: parent.bottom
+                                    height: 1
+                                    color: win.dividerColor
+                                    opacity: 0.5
+                                }
+                            }
+
+                            // Centered paper writing sheet
+                            Item {
+                                Layout.fillWidth: true
+                                Layout.fillHeight: true
+
+                                Rectangle {
+                                    id: sheet
+                                    anchors.top: parent.top
+                                    anchors.bottom: parent.bottom
+                                    anchors.topMargin: 18
+                                    anchors.bottomMargin: 0
+                                    anchors.horizontalCenter: parent.horizontalCenter
+                                    width: Math.min(780, parent.width - 36)
+                                    color: win.paperColor
+                                    border.color: win.dividerColor
+                                    radius: Math.min(4, theme.radius)
+
+                                    ListView {
+                                        id: blockList
+                                        objectName: "blockList"
+                                        anchors.fill: parent
+                                        anchors.leftMargin: 36
+                                        anchors.rightMargin: 36
+                                        anchors.topMargin: 30
+                                        anchors.bottomMargin: 48
+                                        clip: true
+                                        model: backend.blockModel
+                                        spacing: 2
+                                        boundsBehavior: Flickable.StopAtBounds
+
+                                        delegate: BlockRow {
+                                            koreanMode: backend.format === 1
+                                            sheetWidth: blockList.width
+                                            paperForeground: theme.foreground
+                                            mutedColor: win.mutedColor
+                                            subtleBorder: win.dividerColor
+                                            popupBg: theme.background
+                                            onMoveFocusUp: (fromIdx) => {
+                                                backend.requestFocus(fromIdx - 1, -1)
+                                            }
+                                            onMoveFocusDown: (fromIdx) => {
+                                                if (fromIdx + 1 < backend.blockModel.rowCount())
+                                                    backend.requestFocus(fromIdx + 1, 0)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Page 1: Exact vector Print Preview (shared C++ painter with PDF export)
+                    Item {
+                        ColumnLayout {
+                            anchors.fill: parent
+                            spacing: 0
+
+                            Rectangle {
+                                Layout.fillWidth: true
+                                Layout.preferredHeight: 40
+                                color: theme.background
+
+                                RowLayout {
+                                    anchors.centerIn: parent
+                                    spacing: 12
+
+                                    ToolButton {
+                                        implicitWidth: 30
+                                        implicitHeight: 28
+                                        padding: 0
+                                        focusPolicy: Qt.NoFocus
+                                        enabled: win.previewPage > 0
+                                        text: "‹"
+                                        font.pixelSize: 16
+                                        onClicked: win.previewPage = Math.max(0, win.previewPage - 1)
+                                    }
+
+                                    Label {
+                                        objectName: "previewPageLabel"
+                                        text: translator.language.length > 0
+                                              ? qsTr("Page %1 of %2")
+                                                .arg(Number(win.previewPage + 1).toLocaleString(Qt.locale(), 'f', 0))
+                                                .arg(Number(Math.max(1, backend.previewPageCount)).toLocaleString(Qt.locale(), 'f', 0))
+                                              : ""
+                                        font.pixelSize: 12
+                                        font.bold: true
+                                    }
+
+                                    ToolButton {
+                                        implicitWidth: 30
+                                        implicitHeight: 28
+                                        padding: 0
+                                        focusPolicy: Qt.NoFocus
+                                        enabled: win.previewPage + 1 < backend.previewPageCount
+                                        text: "›"
+                                        font.pixelSize: 16
+                                        onClicked: win.previewPage = Math.min(backend.previewPageCount - 1, win.previewPage + 1)
+                                    }
+
+                                    Label {
+                                        text: backend.format === 1 ? qsTr("Korean · A4") : qsTr("Hollywood · Letter")
+                                        font.pixelSize: 11
+                                        color: win.mutedColor
+                                    }
+                                }
+
+                                Rectangle {
+                                    anchors.left: parent.left
+                                    anchors.right: parent.right
+                                    anchors.bottom: parent.bottom
+                                    height: 1
+                                    color: win.dividerColor
+                                    opacity: 0.5
+                                }
+                            }
+
+                            Item {
+                                Layout.fillWidth: true
+                                Layout.fillHeight: true
+
+                                ScreenplayPagePreview {
+                                    objectName: "pagePreview"
+                                    anchors.fill: parent
+                                    anchors.margins: 16
+                                    documentBackend: backend
+                                    pageIndex: win.previewPage
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Bottom status bar
+            Rectangle {
+                Layout.fillWidth: true
+                Layout.preferredHeight: 28
+                color: win.chromeColor
+
+                Rectangle {
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.top: parent.top
+                    height: 1
+                    color: win.dividerColor
+                }
+
+                RowLayout {
+                    anchors.fill: parent
+                    anchors.leftMargin: 12
+                    anchors.rightMargin: 12
+                    spacing: 12
+
+                    Label {
+                        text: win.elementLabel(backend.activeBlockType)
+                        font.pixelSize: 11
+                        font.bold: true
+                        color: theme.accent
+                    }
+
+                    Label {
+                        text: win.nextHintText(backend.activeBlockType)
+                        font.pixelSize: 11
+                        color: win.mutedColor
+                    }
+
+                    Item { Layout.fillWidth: true }
+
+                    Label {
+                        visible: backend.statusMessage.length > 0
+                        text: backend.statusMessage
+                        font.pixelSize: 11
+                        font.bold: backend.statusIsError
+                        color: backend.statusIsError ? (theme.colors.red || "#f7768e") : theme.foreground
+                        elide: Text.ElideRight
+                        Layout.maximumWidth: 360
+                    }
+
+                    Label {
+                        text: qsTr("%Ln pages", "", backend.pageCount) + "  ·  " + qsTr("%Ln min", "", backend.estimatedMinutes)
+                        font.pixelSize: 11
+                        color: win.mutedColor
+                    }
+                }
+            }
+        }
+    }
+
+    // Shortcuts overlay (F1 / Ctrl+?)
+    Popup {
+        id: helpPopup
+        objectName: "help"
+        anchors.centerIn: Overlay.overlay
+        modal: true
+        focus: true
+        padding: 24
+        background: Rectangle {
+            color: theme.background
+            border.color: win.dividerColor
+            radius: theme.radius
+        }
+
+        ColumnLayout {
+            spacing: 10
+            LayoutMirroring.enabled: win.rightToLeft
+            LayoutMirroring.childrenInherit: true
+
+            Label {
+                text: qsTr("Keyboard shortcuts")
+                font.pixelSize: 16
+                font.bold: true
+            }
+
+            Repeater {
+                model: [
+                    { keys: "Enter", action: qsTr("New block (auto next element)") },
+                    { keys: "Tab / Shift+Tab", action: qsTr("Cycle element type") },
+                    { keys: "Ctrl+1 … Ctrl+6", action: qsTr("Scene, Action, Character, Paren., Dialogue, Transition") },
+                    { keys: "Ctrl+Shift+F", action: qsTr("Switch Hollywood / Korean format") },
+                    { keys: "Ctrl+P", action: qsTr("Toggle print preview") },
+                    { keys: "Ctrl+B", action: qsTr("Toggle scene navigator") },
+                    { keys: "Ctrl+T", action: qsTr("Edit title page") },
+                    { keys: "Ctrl+N / O / S", action: qsTr("New / Open / Save Fountain file") },
+                    { keys: "Ctrl+E", action: qsTr("Export PDF") },
+                    { keys: "Ctrl+Z / Shift+Z", action: qsTr("Undo / Redo") },
+                    { keys: "F1 / Ctrl+?", action: qsTr("Show or hide shortcuts") },
+                    { keys: "Ctrl+Q", action: qsTr("Quit") }
+                ]
+                delegate: RowLayout {
+                    required property var modelData
+                    spacing: 20
+
+                    Label {
+                        Layout.preferredWidth: 140
+                        text: modelData.keys
+                        color: theme.accent
+                        font.bold: true
+                        font.pixelSize: 12
+                        horizontalAlignment: Text.AlignLeft
+                    }
+                    Label {
+                        text: modelData.action
+                        font.pixelSize: 12
+                        horizontalAlignment: Text.AlignLeft
+                    }
+                }
+            }
+        }
+    }
+
+    // Title Page metadata dialog
+    Dialog {
+        id: titleDialog
+        objectName: "titleDialog"
+        anchors.centerIn: Overlay.overlay
+        width: 440
+        modal: true
+        title: qsTr("Title Page")
+        standardButtons: Dialog.Ok | Dialog.Cancel
+        Material.roundedScale: theme.radius
+        background: Rectangle {
+            color: theme.background
+            border.color: win.dividerColor
+            radius: theme.radius
+        }
+
+        onOpened: {
+            titleField.text = backend.scriptTitle
+            creditField.text = backend.scriptCredit
+            authorField.text = backend.scriptAuthor
+            dateField.text = backend.scriptDraftDate
+            contactField.text = backend.scriptContact
+            titleField.forceActiveFocus()
+        }
+        onAccepted: backend.setTitlePage(titleField.text, creditField.text, authorField.text,
+                                         dateField.text, contactField.text)
+
+        ColumnLayout {
+            anchors.fill: parent
+            spacing: 12
+            LayoutMirroring.enabled: win.rightToLeft
+            LayoutMirroring.childrenInherit: true
+
+            TextField {
+                id: titleField
+                Layout.fillWidth: true
+                placeholderText: qsTr("Title")
+            }
+            TextField {
+                id: creditField
+                Layout.fillWidth: true
+                placeholderText: qsTr("Credit (e.g. Written by)")
+            }
+            TextField {
+                id: authorField
+                Layout.fillWidth: true
+                placeholderText: qsTr("Author")
+            }
+            TextField {
+                id: dateField
+                Layout.fillWidth: true
+                placeholderText: qsTr("Draft date")
+            }
+            TextField {
+                id: contactField
+                Layout.fillWidth: true
+                placeholderText: qsTr("Contact")
+            }
+        }
+    }
+
+    // Unsaved changes guard (dismissing cancels safely without losing work).
+    Dialog {
+        id: unsavedDialog
+        objectName: "unsavedDialog"
+        anchors.centerIn: Overlay.overlay
+        width: 420
+        modal: true
+        title: qsTr("Unsaved changes")
+        standardButtons: Dialog.Save | Dialog.Discard | Dialog.Cancel
+        Material.roundedScale: theme.radius
+        background: Rectangle {
+            color: theme.background
+            border.color: win.dividerColor
+            radius: theme.radius
+        }
+
+        onAccepted: {
+            backend.saveWithDialog()
+            if (!backend.dirty && win.pendingAction !== "") {
+                const act = win.pendingAction
+                win.pendingAction = ""
+                if (act === "quit")
+                    win.pendingAction = "forceQuit"
+                win.runAction(act)
+            }
+        }
+        onDiscarded: {
+            const act = win.pendingAction
+            win.pendingAction = act === "quit" ? "forceQuit" : ""
+            win.runAction(act)
+        }
+        onRejected: win.pendingAction = ""
+
+        ColumnLayout {
+            anchors.fill: parent
+            LayoutMirroring.enabled: win.rightToLeft
+            LayoutMirroring.childrenInherit: true
+
+            Label {
+                Layout.fillWidth: true
+                wrapMode: Text.Wrap
+                text: qsTr("This screenplay has unsaved changes. Save before continuing?")
+                horizontalAlignment: Text.AlignLeft
+            }
+        }
+    }
+}

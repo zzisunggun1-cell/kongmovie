@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <rect width="64" height="64" rx="14" fill="#18181B"/>
+  <!-- Screenplay page -->
+  <rect x="15" y="10" width="34" height="44" rx="3" fill="#FAFAFA"/>
+  <!-- Clapperboard header stripe -->
+  <path d="M15 13a3 3 0 0 1 3-3h28a3 3 0 0 1 3 3v8H15v-8z" fill="#FFD60A"/>
+  <path d="M21 10l-4 11h6l4-11h-6zm13 0l-4 11h6l4-11h-6z" fill="#18181B" opacity="0.88"/>
+  <!-- Screenplay lines: scene heading, action, centered character, dialogue -->
+  <rect x="20" y="27" width="18" height="3" rx="1" fill="#18181B"/>
+  <rect x="20" y="33" width="24" height="2.2" rx="1" fill="#71717A"/>
+  <rect x="20" y="37.5" width="20" height="2.2" rx="1" fill="#71717A"/>
+  <rect x="27" y="43" width="10" height="2.4" rx="1" fill="#18181B"/>
+  <rect x="23" y="47.5" width="18" height="2.2" rx="1" fill="#A1A1AA"/>
+</svg>

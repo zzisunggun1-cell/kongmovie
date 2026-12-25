@@ -1,0 +1,753 @@
+#include "backend.h"
+#include "portalfilepicker.h"
+
+#include <QDateTime>
+#include <QFile>
+#include <QFileInfo>
+#include <QSaveFile>
+#include <QVariantMap>
+#include <algorithm>
+
+namespace {
+constexpr int kMaxUndoSnapshots = 100;
+constexpr qint64 kUndoCoalesceMs = 900;
+} // namespace
+
+BlockModel::BlockModel(QObject *parent) : QAbstractListModel(parent) {}
+
+int BlockModel::rowCount(const QModelIndex &parent) const {
+    return parent.isValid() ? 0 : m_blocks.size();
+}
+
+QVariant BlockModel::data(const QModelIndex &index, int role) const {
+    if (!index.isValid() || index.row() < 0 || index.row() >= m_blocks.size())
+        return {};
+    const auto &block = m_blocks[index.row()];
+    switch (role) {
+    case TypeRole:
+        return static_cast<int>(block.type);
+    case TypeKeyRole:
+        return Screenplay::typeKey(block.type);
+    case TextRole:
+        return block.text;
+    case SceneNumberRole:
+        return m_sceneNumbers.value(index.row(), 0);
+    default:
+        return {};
+    }
+}
+
+QHash<int, QByteArray> BlockModel::roleNames() const {
+    return {
+        {TypeRole, "blockType"},
+        {TypeKeyRole, "typeKey"},
+        {TextRole, "text"},
+        {SceneNumberRole, "sceneNumber"},
+    };
+}
+
+void BlockModel::resetBlocks(const QVector<Screenplay::Block> &blocks) {
+    beginResetModel();
+    m_blocks = blocks;
+    if (m_blocks.isEmpty())
+        m_blocks.push_back({Screenplay::BlockType::SceneHeading, QString()});
+    recomputeSceneNumbers();
+    endResetModel();
+}
+
+void BlockModel::setBlockText(int index, const QString &text) {
+    if (index < 0 || index >= m_blocks.size() || m_blocks[index].text == text)
+        return;
+    m_blocks[index].text = text;
+    const QModelIndex idx = this->index(index);
+    emit dataChanged(idx, idx, {TextRole});
+}
+
+void BlockModel::setBlockType(int index, Screenplay::BlockType type) {
+    if (index < 0 || index >= m_blocks.size() || m_blocks[index].type == type)
+        return;
+    const bool scenesChanged = (m_blocks[index].type == Screenplay::BlockType::SceneHeading)
+                            || (type == Screenplay::BlockType::SceneHeading);
+    m_blocks[index].type = type;
+    if (scenesChanged) {
+        recomputeSceneNumbers();
+        emit dataChanged(this->index(0), this->index(m_blocks.size() - 1),
+                         {TypeRole, TypeKeyRole, SceneNumberRole});
+    } else {
+        const QModelIndex idx = this->index(index);
+        emit dataChanged(idx, idx, {TypeRole, TypeKeyRole});
+    }
+}
+
+void BlockModel::insertBlock(int index, const Screenplay::Block &block) {
+    index = std::clamp(index, 0, static_cast<int>(m_blocks.size()));
+    beginInsertRows(QModelIndex(), index, index);
+    m_blocks.insert(index, block);
+    recomputeSceneNumbers();
+    endInsertRows();
+    if (block.type == Screenplay::BlockType::SceneHeading && index + 1 < m_blocks.size())
+        emit dataChanged(this->index(index + 1), this->index(m_blocks.size() - 1), {SceneNumberRole});
+}
+
+void BlockModel::removeBlock(int index) {
+    if (index < 0 || index >= m_blocks.size() || m_blocks.size() <= 1)
+        return;
+    const bool wasScene = m_blocks[index].type == Screenplay::BlockType::SceneHeading;
+    beginRemoveRows(QModelIndex(), index, index);
+    m_blocks.removeAt(index);
+    recomputeSceneNumbers();
+    endRemoveRows();
+    if (wasScene && !m_blocks.isEmpty())
+        emit dataChanged(this->index(0), this->index(m_blocks.size() - 1), {SceneNumberRole});
+}
+
+void BlockModel::moveBlockRange(int from, int count, int to) {
+    if (count <= 0 || from < 0 || from + count > m_blocks.size() || to < 0 || to > m_blocks.size())
+        return;
+    if (to >= from && to <= from + count)
+        return;
+    beginResetModel();
+    QVector<Screenplay::Block> slice = m_blocks.mid(from, count);
+    m_blocks.remove(from, count);
+    int dest = to > from ? to - count : to;
+    for (int i = 0; i < slice.size(); ++i)
+        m_blocks.insert(dest + i, slice[i]);
+    recomputeSceneNumbers();
+    endResetModel();
+}
+
+int BlockModel::sceneNumberFor(int index) const {
+    return (index >= 0 && index < m_sceneNumbers.size()) ? m_sceneNumbers[index] : 0;
+}
+
+int BlockModel::nextSceneNumberBefore(int index) const {
+    int count = 1;
+    const int limit = std::min(index, static_cast<int>(m_blocks.size()));
+    for (int i = 0; i < limit; ++i) {
+        if (m_blocks[i].type == Screenplay::BlockType::SceneHeading)
+            ++count;
+    }
+    return count;
+}
+
+void BlockModel::recomputeSceneNumbers() {
+    m_sceneNumbers.resize(m_blocks.size());
+    int n = 0;
+    for (int i = 0; i < m_blocks.size(); ++i) {
+        if (m_blocks[i].type == Screenplay::BlockType::SceneHeading)
+            m_sceneNumbers[i] = ++n;
+        else
+            m_sceneNumbers[i] = 0;
+    }
+}
+
+Backend::Backend(FilePicker *picker, Screenplay::FormatStyle defaultFormat, QObject *parent)
+    : QObject(parent), m_picker(picker ? picker : new PortalFilePicker(this)), m_defaultFormat(defaultFormat) {
+    m_statusClearTimer.setSingleShot(true);
+    m_statusClearTimer.setInterval(4500);
+    connect(&m_statusClearTimer, &QTimer::timeout, this, [this] {
+        if (!m_statusIsError)
+            clearStatus();
+    });
+
+    newDocument();
+}
+
+void Backend::setActiveBlock(int index) {
+    const int count = m_model.rowCount();
+    if (count == 0)
+        return;
+    index = std::clamp(index, 0, count - 1);
+    if (m_activeBlock == index)
+        return;
+    m_activeBlock = index;
+    updateSuggestions(m_activeBlock);
+    emit activeBlockChanged();
+}
+
+int Backend::activeBlockType() const {
+    const auto &blocks = m_model.blocks();
+    if (m_activeBlock < 0 || m_activeBlock >= blocks.size())
+        return static_cast<int>(Screenplay::BlockType::Action);
+    return static_cast<int>(blocks[m_activeBlock].type);
+}
+
+int Backend::activeSceneIndex() const {
+    const auto &blocks = m_model.blocks();
+    int sceneIdx = -1;
+    int seen = -1;
+    for (int i = 0; i < blocks.size() && i <= m_activeBlock; ++i) {
+        if (blocks[i].type == Screenplay::BlockType::SceneHeading) {
+            ++seen;
+            sceneIdx = seen;
+        }
+    }
+    return sceneIdx;
+}
+
+void Backend::setFormat(int format) {
+    const auto next = (format == static_cast<int>(Screenplay::FormatStyle::Korean))
+                        ? Screenplay::FormatStyle::Korean
+                        : Screenplay::FormatStyle::Hollywood;
+    if (m_doc.format == next)
+        return;
+    pushUndoSnapshot(false);
+    m_doc.format = next;
+    m_doc.hasExplicitFormat = true;
+    emit formatChanged();
+    rebuildDerivedState();
+    updateDirty();
+    updateSuggestions(m_activeBlock);
+    setStatus(next == Screenplay::FormatStyle::Korean ? StatusKind::FormatKorean : StatusKind::FormatHollywood);
+}
+
+void Backend::toggleFormat() {
+    setFormat(m_doc.format == Screenplay::FormatStyle::Korean
+                  ? static_cast<int>(Screenplay::FormatStyle::Hollywood)
+                  : static_cast<int>(Screenplay::FormatStyle::Korean));
+}
+
+QString Backend::fileName() const {
+    if (m_filePath.isEmpty())
+        return tr("Untitled.fountain");
+    return QFileInfo(m_filePath).fileName();
+}
+
+QString Backend::statusMessage() const {
+    switch (m_statusKind) {
+    case StatusKind::None:
+        return {};
+    case StatusKind::Saved:
+        return tr("Saved %1").arg(m_statusArg);
+    case StatusKind::Opened:
+        return tr("Opened %1").arg(m_statusArg);
+    case StatusKind::ExportedPdf:
+        return tr("Exported PDF to %1").arg(m_statusArg);
+    case StatusKind::OpenFailed:
+        return tr("Could not open %1").arg(m_statusArg);
+    case StatusKind::SaveFailed:
+        return tr("Could not save: %1").arg(m_statusArg);
+    case StatusKind::ExportFailed:
+        return tr("PDF export failed: %1").arg(m_statusArg);
+    case StatusKind::DialogError:
+        return m_statusArg;
+    case StatusKind::FormatKorean:
+        return tr("Switched to Korean format");
+    case StatusKind::FormatHollywood:
+        return tr("Switched to Hollywood format");
+    }
+    return {};
+}
+
+void Backend::refreshTranslations() {
+    emit fileChanged();
+    emit statusChanged();
+    rebuildDerivedState();
+}
+
+void Backend::newDocument() {
+    m_doc = Screenplay::Document{};
+    m_doc.format = m_defaultFormat;
+    m_doc.hasExplicitFormat = true;
+    m_doc.blocks.push_back({Screenplay::BlockType::SceneHeading, QString()});
+    m_model.resetBlocks(m_doc.blocks);
+    m_filePath.clear();
+    m_undoStack.clear();
+    m_redoStack.clear();
+    m_lastEditBlock = -1;
+    m_lastEditMs = 0;
+    m_activeBlock = 0;
+    m_savedFountain = Screenplay::toFountain(m_doc);
+
+    emit fileChanged();
+    emit formatChanged();
+    emit titlePageChanged();
+    emit undoStateChanged();
+    emit activeBlockChanged();
+    rebuildDerivedState();
+    updateDirty();
+    clearStatus();
+    requestFocus(0, 0);
+}
+
+bool Backend::loadFromFile(const QString &path) {
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) {
+        setStatus(StatusKind::OpenFailed, QFileInfo(path).fileName(), true);
+        return false;
+    }
+    const QString text = QString::fromUtf8(file.readAll());
+    m_doc = Screenplay::parseFountain(text, m_defaultFormat);
+    m_model.resetBlocks(m_doc.blocks);
+    m_filePath = QFileInfo(path).absoluteFilePath();
+    m_savedFountain = Screenplay::toFountain(m_doc);
+    m_undoStack.clear();
+    m_redoStack.clear();
+    m_lastEditBlock = -1;
+    m_lastEditMs = 0;
+    m_activeBlock = 0;
+
+    emit fileChanged();
+    emit formatChanged();
+    emit titlePageChanged();
+    emit undoStateChanged();
+    emit activeBlockChanged();
+    rebuildDerivedState();
+    updateDirty();
+    setStatus(StatusKind::Opened, QFileInfo(path).fileName());
+    requestFocus(0, 0);
+    return true;
+}
+
+bool Backend::saveToFile(const QString &path) {
+    if (path.isEmpty())
+        return false;
+    syncDocumentFromModel();
+    const QString content = Screenplay::toFountain(m_doc);
+
+    QSaveFile file(path);
+    file.setDirectWriteFallback(false);
+    if (!file.open(QIODevice::WriteOnly | QIODevice::Text)) {
+        setStatus(StatusKind::SaveFailed, file.errorString(), true);
+        return false;
+    }
+    const QByteArray bytes = content.toUtf8();
+    if (file.write(bytes) != bytes.size() || !file.commit()) {
+        setStatus(StatusKind::SaveFailed, file.errorString(), true);
+        return false;
+    }
+
+    m_filePath = QFileInfo(path).absoluteFilePath();
+    m_savedFountain = content;
+    emit fileChanged();
+    updateDirty();
+    setStatus(StatusKind::Saved, QFileInfo(path).fileName());
+    return true;
+}
+
+bool Backend::exportPdfToFile(const QString &path) {
+    if (path.isEmpty())
+        return false;
+    syncDocumentFromModel();
+    QString err;
+    if (!ScreenplayPrinter::exportPdf(m_doc, path, &err)) {
+        setStatus(StatusKind::ExportFailed, err, true);
+        return false;
+    }
+    setStatus(StatusKind::ExportedPdf, QFileInfo(path).fileName());
+    return true;
+}
+
+void Backend::openWithDialog() {
+    m_picker->openScript(tr("Open Screenplay"), tr("Fountain Screenplay (*.fountain *.txt)"),
+                         [this](const QString &path, const QString &error) {
+                             if (!error.isEmpty()) {
+                                 setStatus(StatusKind::DialogError, error, true);
+                                 return;
+                             }
+                             if (!path.isEmpty())
+                                 loadFromFile(path);
+                         });
+}
+
+void Backend::saveWithDialog() {
+    if (!m_filePath.isEmpty()) {
+        saveToFile(m_filePath);
+        return;
+    }
+    saveAsWithDialog();
+}
+
+void Backend::saveAsWithDialog() {
+    const QString suggested = m_filePath.isEmpty()
+                                ? (m_doc.titlePage.title.trimmed().isEmpty()
+                                       ? QString("untitled.fountain")
+                                       : m_doc.titlePage.title.trimmed() + ".fountain")
+                                : QFileInfo(m_filePath).fileName();
+    m_picker->saveScript(tr("Save Screenplay"), suggested, tr("Fountain Screenplay (*.fountain)"),
+                         [this](const QString &path, const QString &error) {
+                             if (!error.isEmpty()) {
+                                 setStatus(StatusKind::DialogError, error, true);
+                                 return;
+                             }
+                             if (!path.isEmpty()) {
+                                 QString target = path;
+                                 if (!target.endsWith(".fountain", Qt::CaseInsensitive))
+                                     target += ".fountain";
+                                 saveToFile(target);
+                             }
+                         });
+}
+
+void Backend::exportPdfWithDialog() {
+    const QString base = m_filePath.isEmpty()
+                           ? (m_doc.titlePage.title.trimmed().isEmpty() ? QString("screenplay")
+                                                                        : m_doc.titlePage.title.trimmed())
+                           : QFileInfo(m_filePath).completeBaseName();
+    m_picker->exportPdf(tr("Export PDF"), base + ".pdf", tr("PDF Document (*.pdf)"),
+                        [this](const QString &path, const QString &error) {
+                            if (!error.isEmpty()) {
+                                setStatus(StatusKind::DialogError, error, true);
+                                return;
+                            }
+                            if (!path.isEmpty()) {
+                                QString target = path;
+                                if (!target.endsWith(".pdf", Qt::CaseInsensitive))
+                                    target += ".pdf";
+                                exportPdfToFile(target);
+                            }
+                        });
+}
+
+void Backend::clearStatus() {
+    if (m_statusKind == StatusKind::None)
+        return;
+    m_statusKind = StatusKind::None;
+    m_statusArg.clear();
+    m_statusIsError = false;
+    emit statusChanged();
+}
+
+void Backend::updateBlockText(int index, const QString &text) {
+    const auto &blocks = m_model.blocks();
+    if (index < 0 || index >= blocks.size() || blocks[index].text == text)
+        return;
+
+    pushUndoSnapshot(true, index);
+    m_model.setBlockText(index, text);
+
+    // Smart auto-detection: typing INT./EXT./S# inside an Action line switches
+    // it to a SceneHeading seamlessly.
+    if (blocks[index].type == Screenplay::BlockType::Action && Screenplay::looksLikeSceneHeading(text)) {
+        m_model.setBlockType(index, Screenplay::BlockType::SceneHeading);
+        emit activeBlockChanged();
+    }
+
+    syncDocumentFromModel();
+    rebuildDerivedState();
+    updateDirty();
+    if (index == m_activeBlock)
+        updateSuggestions(index);
+}
+
+void Backend::setBlockType(int index, int type) {
+    const auto &blocks = m_model.blocks();
+    if (index < 0 || index >= blocks.size())
+        return;
+    const auto target = static_cast<Screenplay::BlockType>(Screenplay::clampType(type));
+    if (blocks[index].type == target)
+        return;
+    pushUndoSnapshot(false);
+    m_model.setBlockType(index, target);
+    syncDocumentFromModel();
+    rebuildDerivedState();
+    updateDirty();
+    emit activeBlockChanged();
+    updateSuggestions(m_activeBlock);
+}
+
+void Backend::handleEnter(int index, int cursorPos, const QString &currentText) {
+    const auto &blocks = m_model.blocks();
+    if (index < 0 || index >= blocks.size())
+        return;
+
+    pushUndoSnapshot(false);
+    m_model.setBlockText(index, currentText);
+
+    const auto currentType = blocks[index].type;
+    const bool isEmpty = currentText.trimmed().isEmpty();
+
+    // Final Draft convention: pressing Enter on an empty Character /
+    // Parenthetical / Dialogue / Transition converts it back to Action.
+    if (isEmpty && currentType != Screenplay::BlockType::SceneHeading
+        && currentType != Screenplay::BlockType::Action) {
+        m_model.setBlockType(index, Screenplay::BlockType::Action);
+        syncDocumentFromModel();
+        rebuildDerivedState();
+        updateDirty();
+        emit activeBlockChanged();
+        requestFocus(index, 0);
+        return;
+    }
+
+    const int splitPos = std::clamp(cursorPos, 0, static_cast<int>(currentText.size()));
+    const QString before = currentText.left(splitPos);
+    const QString after = currentText.mid(splitPos);
+
+    m_model.setBlockText(index, before);
+    const auto nextType = Screenplay::nextTypeOnEnter(currentType, isEmpty);
+    m_model.insertBlock(index + 1, {nextType, after});
+
+    m_activeBlock = index + 1;
+    syncDocumentFromModel();
+    rebuildDerivedState();
+    updateDirty();
+    emit activeBlockChanged();
+    updateSuggestions(m_activeBlock);
+    requestFocus(index + 1, 0);
+}
+
+void Backend::handleTab(int index, bool reverse) {
+    const auto &blocks = m_model.blocks();
+    if (index < 0 || index >= blocks.size())
+        return;
+    const auto nextType = Screenplay::nextTypeOnTab(blocks[index].type, reverse);
+    setBlockType(index, static_cast<int>(nextType));
+    requestFocus(index, blocks[index].text.size());
+}
+
+void Backend::handleBackspaceAtStart(int index, const QString &currentText) {
+    if (index <= 0 || index >= m_model.rowCount())
+        return;
+    pushUndoSnapshot(false);
+    const QString prevText = m_model.blocks()[index - 1].text;
+    const int mergeCursor = prevText.size();
+    m_model.setBlockText(index - 1, prevText + currentText);
+    m_model.removeBlock(index);
+    m_activeBlock = index - 1;
+    syncDocumentFromModel();
+    rebuildDerivedState();
+    updateDirty();
+    emit activeBlockChanged();
+    updateSuggestions(m_activeBlock);
+    requestFocus(index - 1, mergeCursor);
+}
+
+void Backend::addBlockAfter(int index, int type) {
+    const int insertAt = std::clamp(index + 1, 0, m_model.rowCount());
+    pushUndoSnapshot(false);
+    const auto bt = static_cast<Screenplay::BlockType>(Screenplay::clampType(type));
+    m_model.insertBlock(insertAt, {bt, QString()});
+    m_activeBlock = insertAt;
+    syncDocumentFromModel();
+    rebuildDerivedState();
+    updateDirty();
+    emit activeBlockChanged();
+    updateSuggestions(m_activeBlock);
+    requestFocus(insertAt, 0);
+}
+
+void Backend::removeBlockAt(int index) {
+    if (m_model.rowCount() <= 1 || index < 0 || index >= m_model.rowCount())
+        return;
+    pushUndoSnapshot(false);
+    m_model.removeBlock(index);
+    m_activeBlock = std::clamp(index - 1, 0, m_model.rowCount() - 1);
+    syncDocumentFromModel();
+    rebuildDerivedState();
+    updateDirty();
+    emit activeBlockChanged();
+    requestFocus(m_activeBlock, m_model.blocks()[m_activeBlock].text.size());
+}
+
+void Backend::jumpToScene(int sceneIndex) {
+    if (sceneIndex < 0 || sceneIndex >= m_scenes.size())
+        return;
+    const int blockIndex = m_scenes[sceneIndex].toMap().value("blockIndex").toInt();
+    m_activeBlock = std::clamp(blockIndex, 0, m_model.rowCount() - 1);
+    emit activeBlockChanged();
+    updateSuggestions(m_activeBlock);
+    requestFocus(m_activeBlock, m_model.blocks()[m_activeBlock].text.size());
+}
+
+void Backend::moveScene(int sceneIndex, int delta) {
+    if (delta == 0 || sceneIndex < 0 || sceneIndex >= m_scenes.size())
+        return;
+    const int targetScene = sceneIndex + delta;
+    if (targetScene < 0 || targetScene >= m_scenes.size())
+        return;
+
+    const auto &blocks = m_model.blocks();
+    auto sceneRange = [&](int sIdx) -> QPair<int, int> {
+        const int start = m_scenes[sIdx].toMap().value("blockIndex").toInt();
+        int end = blocks.size();
+        for (int i = start + 1; i < blocks.size(); ++i) {
+            if (blocks[i].type == Screenplay::BlockType::SceneHeading) {
+                end = i;
+                break;
+            }
+        }
+        return {start, end - start};
+    };
+
+    const auto [fromStart, fromCount] = sceneRange(sceneIndex);
+    const auto [toStart, toCount] = sceneRange(targetScene);
+    pushUndoSnapshot(false);
+    const int dest = delta < 0 ? toStart : toStart + toCount;
+    m_model.moveBlockRange(fromStart, fromCount, dest);
+    syncDocumentFromModel();
+    rebuildDerivedState();
+    updateDirty();
+
+    const int newBlock = m_scenes[targetScene].toMap().value("blockIndex").toInt();
+    m_activeBlock = newBlock;
+    emit activeBlockChanged();
+    requestFocus(newBlock, 0);
+}
+
+void Backend::setTitlePage(const QString &title, const QString &credit, const QString &author,
+                           const QString &draftDate, const QString &contact) {
+    Screenplay::TitlePage next{title, credit, author, draftDate, contact};
+    if (m_doc.titlePage == next)
+        return;
+    pushUndoSnapshot(false);
+    m_doc.titlePage = next;
+    emit titlePageChanged();
+    rebuildDerivedState();
+    updateDirty();
+}
+
+void Backend::applySuggestion(int index, const QString &suggestion) {
+    const auto &blocks = m_model.blocks();
+    if (index < 0 || index >= blocks.size() || suggestion.isEmpty())
+        return;
+    pushUndoSnapshot(false);
+    m_model.setBlockText(index, suggestion);
+    syncDocumentFromModel();
+    rebuildDerivedState();
+    updateDirty();
+    dismissSuggestions();
+    requestFocus(index, suggestion.size());
+}
+
+void Backend::dismissSuggestions() {
+    if (m_suggestions.isEmpty())
+        return;
+    m_suggestions.clear();
+    emit suggestionsChanged();
+}
+
+void Backend::requestFocus(int blockIndex, int cursorPos) {
+    m_focusRequestBlock = std::clamp(blockIndex, 0, std::max(0, m_model.rowCount() - 1));
+    m_focusRequestCursor = cursorPos;
+    ++m_focusRequestId;
+    emit focusRequested();
+}
+
+void Backend::undo() {
+    if (m_undoStack.isEmpty())
+        return;
+    syncDocumentFromModel();
+    m_redoStack.push_back(m_doc);
+    const auto prev = m_undoStack.takeLast();
+    m_lastEditBlock = -1;
+    m_lastEditMs = 0;
+    restoreSnapshot(prev, std::clamp(m_activeBlock, 0, std::max(0, static_cast<int>(prev.blocks.size()) - 1)));
+    emit undoStateChanged();
+}
+
+void Backend::redo() {
+    if (m_redoStack.isEmpty())
+        return;
+    syncDocumentFromModel();
+    m_undoStack.push_back(m_doc);
+    const auto next = m_redoStack.takeLast();
+    m_lastEditBlock = -1;
+    m_lastEditMs = 0;
+    restoreSnapshot(next, std::clamp(m_activeBlock, 0, std::max(0, static_cast<int>(next.blocks.size()) - 1)));
+    emit undoStateChanged();
+}
+
+void Backend::setStatus(StatusKind kind, const QString &arg, bool isError) {
+    m_statusKind = kind;
+    m_statusArg = arg;
+    m_statusIsError = isError;
+    emit statusChanged();
+    if (!isError)
+        m_statusClearTimer.start();
+    else
+        m_statusClearTimer.stop();
+}
+
+void Backend::pushUndoSnapshot(bool coalesce, int editingBlock) {
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    if (coalesce && editingBlock >= 0 && editingBlock == m_lastEditBlock
+        && (now - m_lastEditMs) < kUndoCoalesceMs && !m_undoStack.isEmpty()) {
+        m_lastEditMs = now;
+        return;
+    }
+    syncDocumentFromModel();
+    m_undoStack.push_back(m_doc);
+    if (m_undoStack.size() > kMaxUndoSnapshots)
+        m_undoStack.removeFirst();
+    m_redoStack.clear();
+    m_lastEditMs = now;
+    m_lastEditBlock = editingBlock;
+    emit undoStateChanged();
+}
+
+void Backend::syncDocumentFromModel() {
+    m_doc.blocks = m_model.blocks();
+}
+
+void Backend::rebuildDerivedState() {
+    syncDocumentFromModel();
+    m_paginated = ScreenplayPrinter::paginate(m_doc);
+
+    QVariantList sceneList;
+    int num = 0;
+    for (int i = 0; i < m_doc.blocks.size(); ++i) {
+        if (m_doc.blocks[i].type != Screenplay::BlockType::SceneHeading)
+            continue;
+        ++num;
+        const QString raw = m_doc.blocks[i].text.trimmed();
+        const QString display = raw.isEmpty()
+                                  ? tr("Untitled scene")
+                                  : Screenplay::formatDisplayHeading(raw, num, m_doc.format);
+        QVariantMap entry;
+        entry["blockIndex"] = i;
+        entry["sceneNumber"] = num;
+        entry["heading"] = display;
+        entry["page"] = m_paginated.blockToPage.value(i, 1);
+        sceneList.push_back(entry);
+    }
+
+    m_scenes = sceneList;
+    emit scenesChanged();
+    emit statsChanged();
+    emit previewChanged();
+}
+
+void Backend::updateDirty() {
+    syncDocumentFromModel();
+    const bool nowDirty = (Screenplay::toFountain(m_doc) != m_savedFountain);
+    if (nowDirty == m_dirty)
+        return;
+    m_dirty = nowDirty;
+    emit dirtyChanged();
+}
+
+void Backend::updateSuggestions(int index) {
+    const auto &blocks = m_model.blocks();
+    QStringList next;
+    if (index >= 0 && index < blocks.size()) {
+        const auto &b = blocks[index];
+        if (b.type == Screenplay::BlockType::Character) {
+            next = Screenplay::suggestCharacters(blocks, b.text, index);
+        } else if (b.type == Screenplay::BlockType::SceneHeading) {
+            const int sceneNum = m_model.nextSceneNumberBefore(index);
+            next = Screenplay::suggestLocations(blocks, b.text, m_doc.format, sceneNum, index);
+        }
+    }
+    if (next == m_suggestions)
+        return;
+    m_suggestions = next;
+    emit suggestionsChanged();
+}
+
+void Backend::restoreSnapshot(const Screenplay::Document &snapshot, int focusBlock) {
+    const bool fmtChanged = (m_doc.format != snapshot.format);
+    const bool tpChanged = !(m_doc.titlePage == snapshot.titlePage);
+    m_doc = snapshot;
+    m_model.resetBlocks(m_doc.blocks);
+    m_activeBlock = std::clamp(focusBlock, 0, std::max(0, m_model.rowCount() - 1));
+    if (fmtChanged)
+        emit formatChanged();
+    if (tpChanged)
+        emit titlePageChanged();
+    rebuildDerivedState();
+    updateDirty();
+    emit activeBlockChanged();
+    updateSuggestions(m_activeBlock);
+    requestFocus(m_activeBlock, m_model.blocks()[m_activeBlock].text.size());
+}

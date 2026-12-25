@@ -1,0 +1,230 @@
+#pragma once
+
+#include "filepicker.h"
+#include "screenplay.h"
+#include "screenplayprinter.h"
+
+#include <QAbstractListModel>
+#include <QObject>
+#include <QTimer>
+#include <QVariantList>
+#include <QVector>
+
+class BlockModel : public QAbstractListModel {
+    Q_OBJECT
+
+public:
+    enum Role {
+        TypeRole = Qt::UserRole + 1,
+        TypeKeyRole,
+        TextRole,
+        SceneNumberRole,
+    };
+
+    explicit BlockModel(QObject *parent = nullptr);
+
+    int rowCount(const QModelIndex &parent = QModelIndex()) const override;
+    QVariant data(const QModelIndex &index, int role = Qt::DisplayRole) const override;
+    QHash<int, QByteArray> roleNames() const override;
+
+    const QVector<Screenplay::Block> &blocks() const { return m_blocks; }
+    void resetBlocks(const QVector<Screenplay::Block> &blocks);
+    void setBlockText(int index, const QString &text);
+    void setBlockType(int index, Screenplay::BlockType type);
+    void insertBlock(int index, const Screenplay::Block &block);
+    void removeBlock(int index);
+    void moveBlockRange(int from, int count, int to);
+
+    int sceneNumberFor(int index) const;
+    int nextSceneNumberBefore(int index) const;
+
+private:
+    void recomputeSceneNumbers();
+
+    QVector<Screenplay::Block> m_blocks;
+    QVector<int> m_sceneNumbers;
+};
+
+class Backend : public QObject {
+    Q_OBJECT
+
+    Q_PROPERTY(BlockModel *blockModel READ blockModel CONSTANT)
+    Q_PROPERTY(QVariantList scenes READ scenes NOTIFY scenesChanged)
+    Q_PROPERTY(int activeBlock READ activeBlock WRITE setActiveBlock NOTIFY activeBlockChanged)
+    Q_PROPERTY(int activeBlockType READ activeBlockType NOTIFY activeBlockChanged)
+    Q_PROPERTY(int activeSceneIndex READ activeSceneIndex NOTIFY activeBlockChanged)
+    Q_PROPERTY(int format READ format WRITE setFormat NOTIFY formatChanged)
+    Q_PROPERTY(bool dirty READ dirty NOTIFY dirtyChanged)
+    Q_PROPERTY(QString filePath READ filePath NOTIFY fileChanged)
+    Q_PROPERTY(QString fileName READ fileName NOTIFY fileChanged)
+    Q_PROPERTY(bool canUndo READ canUndo NOTIFY undoStateChanged)
+    Q_PROPERTY(bool canRedo READ canRedo NOTIFY undoStateChanged)
+
+    // Title page fields
+    Q_PROPERTY(QString scriptTitle READ scriptTitle NOTIFY titlePageChanged)
+    Q_PROPERTY(QString scriptCredit READ scriptCredit NOTIFY titlePageChanged)
+    Q_PROPERTY(QString scriptAuthor READ scriptAuthor NOTIFY titlePageChanged)
+    Q_PROPERTY(QString scriptDraftDate READ scriptDraftDate NOTIFY titlePageChanged)
+    Q_PROPERTY(QString scriptContact READ scriptContact NOTIFY titlePageChanged)
+
+    // Live statistics from the shared paginator
+    Q_PROPERTY(int pageCount READ pageCount NOTIFY statsChanged)
+    Q_PROPERTY(int previewPageCount READ previewPageCount NOTIFY previewChanged)
+    Q_PROPERTY(int sceneCount READ sceneCount NOTIFY statsChanged)
+    Q_PROPERTY(int dialogueCount READ dialogueCount NOTIFY statsChanged)
+    Q_PROPERTY(int characterCount READ characterCount NOTIFY statsChanged)
+    Q_PROPERTY(int wordCount READ wordCount NOTIFY statsChanged)
+    Q_PROPERTY(int estimatedMinutes READ estimatedMinutes NOTIFY statsChanged)
+
+    // Autocomplete suggestions for the active block
+    Q_PROPERTY(QStringList suggestions READ suggestions NOTIFY suggestionsChanged)
+
+    // Localized status / error message (rebuilt on language switch).
+    Q_PROPERTY(QString statusMessage READ statusMessage NOTIFY statusChanged)
+    Q_PROPERTY(bool statusIsError READ statusIsError NOTIFY statusChanged)
+
+    // Monotonic token incremented whenever QML should refocus a specific block.
+    Q_PROPERTY(int focusRequestId READ focusRequestId NOTIFY focusRequested)
+    Q_PROPERTY(int focusRequestBlock READ focusRequestBlock NOTIFY focusRequested)
+    Q_PROPERTY(int focusRequestCursor READ focusRequestCursor NOTIFY focusRequested)
+
+public:
+    explicit Backend(FilePicker *picker = nullptr, Screenplay::FormatStyle defaultFormat = Screenplay::FormatStyle::Hollywood,
+                     QObject *parent = nullptr);
+
+    BlockModel *blockModel() { return &m_model; }
+    QVariantList scenes() const { return m_scenes; }
+    int activeBlock() const { return m_activeBlock; }
+    void setActiveBlock(int index);
+    int activeBlockType() const;
+    int activeSceneIndex() const;
+    int format() const { return static_cast<int>(m_doc.format); }
+    void setFormat(int format);
+    bool dirty() const { return m_dirty; }
+    QString filePath() const { return m_filePath; }
+    QString fileName() const;
+    bool canUndo() const { return !m_undoStack.isEmpty(); }
+    bool canRedo() const { return !m_redoStack.isEmpty(); }
+
+    QString scriptTitle() const { return m_doc.titlePage.title; }
+    QString scriptCredit() const { return m_doc.titlePage.credit; }
+    QString scriptAuthor() const { return m_doc.titlePage.author; }
+    QString scriptDraftDate() const { return m_doc.titlePage.draftDate; }
+    QString scriptContact() const { return m_doc.titlePage.contact; }
+
+    int pageCount() const { return m_paginated.stats.pageCount; }
+    int previewPageCount() const { return m_paginated.pages.size(); }
+    int sceneCount() const { return m_paginated.stats.sceneCount; }
+    int dialogueCount() const { return m_paginated.stats.dialogueCount; }
+    int characterCount() const { return m_paginated.stats.characterCount; }
+    int wordCount() const { return m_paginated.stats.wordCount; }
+    int estimatedMinutes() const { return m_paginated.stats.estimatedMinutes; }
+
+    QStringList suggestions() const { return m_suggestions; }
+    QString statusMessage() const;
+    bool statusIsError() const { return m_statusIsError; }
+
+    int focusRequestId() const { return m_focusRequestId; }
+    int focusRequestBlock() const { return m_focusRequestBlock; }
+    int focusRequestCursor() const { return m_focusRequestCursor; }
+
+    const ScreenplayPrinter::PaginatedScript &paginated() const { return m_paginated; }
+    const Screenplay::Document &document() const { return m_doc; }
+
+    // File operations
+    Q_INVOKABLE void newDocument();
+    Q_INVOKABLE bool loadFromFile(const QString &path);
+    Q_INVOKABLE bool saveToFile(const QString &path);
+    Q_INVOKABLE bool exportPdfToFile(const QString &path);
+    Q_INVOKABLE void openWithDialog();
+    Q_INVOKABLE void saveWithDialog();
+    Q_INVOKABLE void saveAsWithDialog();
+    Q_INVOKABLE void exportPdfWithDialog();
+    Q_INVOKABLE void clearStatus();
+    Q_INVOKABLE void refreshTranslations();
+
+    // Document editing actions
+    Q_INVOKABLE void updateBlockText(int index, const QString &text);
+    Q_INVOKABLE void setBlockType(int index, int type);
+    Q_INVOKABLE void toggleFormat();
+    Q_INVOKABLE void handleEnter(int index, int cursorPos, const QString &currentText);
+    Q_INVOKABLE void handleTab(int index, bool reverse = false);
+    Q_INVOKABLE void handleBackspaceAtStart(int index, const QString &currentText);
+    Q_INVOKABLE void addBlockAfter(int index, int type);
+    Q_INVOKABLE void removeBlockAt(int index);
+    Q_INVOKABLE void jumpToScene(int sceneIndex);
+    Q_INVOKABLE void moveScene(int sceneIndex, int delta);
+    Q_INVOKABLE void setTitlePage(const QString &title, const QString &credit, const QString &author,
+                                  const QString &draftDate, const QString &contact);
+    Q_INVOKABLE void applySuggestion(int index, const QString &suggestion);
+    Q_INVOKABLE void dismissSuggestions();
+    Q_INVOKABLE void requestFocus(int blockIndex, int cursorPos = -1);
+
+    // Undo / Redo
+    Q_INVOKABLE void undo();
+    Q_INVOKABLE void redo();
+
+signals:
+    void scenesChanged();
+    void activeBlockChanged();
+    void formatChanged();
+    void dirtyChanged();
+    void fileChanged();
+    void undoStateChanged();
+    void titlePageChanged();
+    void statsChanged();
+    void previewChanged();
+    void suggestionsChanged();
+    void statusChanged();
+    void focusRequested();
+
+private:
+    enum class StatusKind {
+        None,
+        Saved,
+        Opened,
+        ExportedPdf,
+        OpenFailed,
+        SaveFailed,
+        ExportFailed,
+        DialogError,
+        FormatKorean,
+        FormatHollywood,
+    };
+
+    void setStatus(StatusKind kind, const QString &arg = {}, bool isError = false);
+    void pushUndoSnapshot(bool coalesce = false, int editingBlock = -1);
+    void syncDocumentFromModel();
+    void rebuildDerivedState();
+    void updateDirty();
+    void updateSuggestions(int index);
+    void restoreSnapshot(const Screenplay::Document &snapshot, int focusBlock = -1);
+
+    Screenplay::Document m_doc;
+    BlockModel m_model;
+    ScreenplayPrinter::PaginatedScript m_paginated;
+    QVariantList m_scenes;
+    QStringList m_suggestions;
+
+    QString m_filePath;
+    QString m_savedFountain;
+    bool m_dirty = false;
+    int m_activeBlock = 0;
+
+    QVector<Screenplay::Document> m_undoStack;
+    QVector<Screenplay::Document> m_redoStack;
+    qint64 m_lastEditMs = 0;
+    int m_lastEditBlock = -1;
+
+    StatusKind m_statusKind = StatusKind::None;
+    QString m_statusArg;
+    bool m_statusIsError = false;
+    QTimer m_statusClearTimer;
+
+    int m_focusRequestId = 0;
+    int m_focusRequestBlock = 0;
+    int m_focusRequestCursor = -1;
+
+    FilePicker *m_picker = nullptr;
+    Screenplay::FormatStyle m_defaultFormat = Screenplay::FormatStyle::Hollywood;
+};

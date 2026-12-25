@@ -1,0 +1,636 @@
+#include <QDir>
+#include <QFile>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QLocalServer>
+#include <QLocalSocket>
+#include <QQmlApplicationEngine>
+#include <QQmlContext>
+#include <QQmlEngine>
+#include <QQuickItem>
+#include <QQuickStyle>
+#include <QQuickWindow>
+#include <QRegularExpression>
+#include <QTemporaryDir>
+#include <QtTest>
+
+#include "backend.h"
+#include "filepicker.h"
+#include "screenplay.h"
+#include "screenplayprinter.h"
+#include "theme.h"
+#include "translator.h"
+
+namespace {
+
+bool write(const QString &path, const QByteArray &contents) {
+    QFile file(path);
+    return file.open(QIODevice::WriteOnly) && file.write(contents) == contents.size();
+}
+
+int lines(const QString &path) {
+    QFile file(path);
+    return file.open(QIODevice::ReadOnly) ? file.readAll().count('\n') : 0;
+}
+
+QQuickItem *item(QQuickItem *from, const QString &name) {
+    for (auto *child : from->childItems()) {
+        if (child->objectName() == name)
+            return child;
+        if (auto *found = item(child, name))
+            return found;
+    }
+    return nullptr;
+}
+
+QString fakeHyprctl(const QString &directory) {
+    const QString command = directory + "/hyprctl";
+    write(command, "#!/bin/bash\necho >> '" + directory.toUtf8() + "/calls'\ncat '" + directory.toUtf8()
+                       + "/response.json'\n");
+    QFile::setPermissions(command, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+    return command;
+}
+
+QJsonObject readCatalog(const QString &path) {
+    QFile file(path);
+    return file.open(QIODevice::ReadOnly) ? QJsonDocument::fromJson(file.readAll()).object() : QJsonObject();
+}
+
+QStringList placeholders(const QString &text) {
+    static const QRegularExpression placeholder("%L?(?:[1-9][0-9]?|n)");
+    QStringList found;
+    for (auto it = placeholder.globalMatch(text); it.hasNext();)
+        found << it.next().captured();
+    found.sort();
+    return found;
+}
+
+QMap<QString, bool> translatables(const QString &folder, QStringList *problems) {
+    QMap<QString, bool> found;
+    for (const QFileInfo &info : QDir(folder).entryInfoList({"*.qml", "*.js", "*.cpp", "*.h"}, QDir::Files)) {
+        QFile file(info.filePath());
+        if (!file.open(QIODevice::ReadOnly))
+            continue;
+        const QString code = QString::fromUtf8(file.readAll());
+        qsizetype i = 0;
+        auto literal = [&](QString *text) {
+            const QChar quote = code[i++];
+            for (; i < code.size() && code[i] != quote; ++i) {
+                if (code[i] == '\\' && i + 1 < code.size()) {
+                    const QChar escaped = code[++i];
+                    const int digits = escaped == 'u' ? 4 : escaped == 'x' ? 2 : 0;
+                    bool hex = false;
+                    const ushort unit = code.mid(i + 1, digits).toUShort(&hex, 16);
+                    if (digits && hex) {
+                        *text += QChar(unit);
+                        i += digits;
+                    } else {
+                        *text += escaped == 'n' ? QChar('\n') : escaped == 't' ? QChar('\t') : escaped;
+                    }
+                } else {
+                    *text += code[i];
+                }
+            }
+            ++i;
+        };
+        auto skipSpace = [&] {
+            while (i < code.size() && code[i].isSpace())
+                ++i;
+        };
+        while (i < code.size()) {
+            const QChar c = code[i];
+            if (code.mid(i, 2) == "//") {
+                i = code.indexOf('\n', i);
+                if (i < 0)
+                    break;
+            } else if (code.mid(i, 2) == "/*") {
+                i = code.indexOf("*/", i + 2);
+                if (i < 0)
+                    break;
+                i += 2;
+            } else if (c == '"' || c == '\'') {
+                QString skipped;
+                literal(&skipped);
+            } else if (c.isLetter() || c == '_') {
+                const qsizetype start = i;
+                while (i < code.size() && (code[i].isLetterOrNumber() || code[i] == '_'))
+                    ++i;
+                const QString word = code.mid(start, i - start);
+                skipSpace();
+                if ((word != "qsTr" && word != "tr") || i >= code.size() || code[i] != '(')
+                    continue;
+                ++i;
+                skipSpace();
+                if (i >= code.size() || (code[i] != '"' && code[i] != '\'')) {
+                    *problems << info.fileName() + ": not a literal: " + code.mid(start, 40);
+                    continue;
+                }
+                QString text;
+                do {
+                    literal(&text);
+                    skipSpace();
+                } while (i < code.size() && code[i] == '"');
+                int depth = 0, commas = 0;
+                while (i < code.size()) {
+                    const QChar d = code[i];
+                    if (d == '"' || d == '\'') {
+                        QString skipped;
+                        literal(&skipped);
+                        continue;
+                    }
+                    if (d == '(' || d == '[' || d == '{')
+                        ++depth;
+                    else if ((d == ')' || d == ']' || d == '}') && depth-- == 0)
+                        break;
+                    else if (d == ',' && depth == 0)
+                        ++commas;
+                    ++i;
+                }
+                found[text] = found.value(text) || commas >= 2;
+            } else {
+                ++i;
+            }
+        }
+    }
+    return found;
+}
+
+class FakeFilePicker : public FilePicker {
+public:
+    QString nextPath;
+    QString nextError;
+
+    void openScript(const QString &, const QString &, Callback callback) override {
+        callback(nextPath, nextError);
+    }
+    void saveScript(const QString &, const QString &, const QString &, Callback callback) override {
+        callback(nextPath, nextError);
+    }
+    void exportPdf(const QString &, const QString &, const QString &, Callback callback) override {
+        callback(nextPath, nextError);
+    }
+};
+
+} // namespace
+
+class KongMovieTests : public QObject {
+    Q_OBJECT
+
+private slots:
+    void initTestCase() {
+        QQuickStyle::setStyle("Material");
+        qmlRegisterType<ScreenplayPagePreview>("KongMovie", 1, 0, "ScreenplayPagePreview");
+    }
+
+    void fountainRoundTripsHollywood() {
+        const QString src =
+            "Title: The First Bus\n"
+            "Author: Alex Rivera\n"
+            "Format: hollywood\n"
+            "\n"
+            "INT. BUS TERMINAL - DAWN\n"
+            "\n"
+            "Fluorescent lights hum.\n"
+            "\n"
+            "MINJI\n"
+            "(quietly)\n"
+            "Ready to go?\n"
+            "\n"
+            "CUT TO:\n";
+
+        const auto doc = Screenplay::parseFountain(src);
+        QCOMPARE(doc.format, Screenplay::FormatStyle::Hollywood);
+        QCOMPARE(doc.titlePage.title, QString("The First Bus"));
+        QCOMPARE(doc.titlePage.author, QString("Alex Rivera"));
+        QCOMPARE(doc.blocks.size(), 6);
+        QCOMPARE(doc.blocks[0].type, Screenplay::BlockType::SceneHeading);
+        QCOMPARE(doc.blocks[1].type, Screenplay::BlockType::Action);
+        QCOMPARE(doc.blocks[2].type, Screenplay::BlockType::Character);
+        QCOMPARE(doc.blocks[3].type, Screenplay::BlockType::Parenthetical);
+        QCOMPARE(doc.blocks[4].type, Screenplay::BlockType::Dialogue);
+        QCOMPARE(doc.blocks[5].type, Screenplay::BlockType::Transition);
+
+        const auto roundTripped = Screenplay::parseFountain(Screenplay::toFountain(doc));
+        QCOMPARE(roundTripped.blocks, doc.blocks);
+        QCOMPARE(roundTripped.titlePage, doc.titlePage);
+        QCOMPARE(roundTripped.format, doc.format);
+    }
+
+    void fountainRoundTripsKoreanAndAutoDetects() {
+        const QString src =
+            "Title: 새벽 첫차\n"
+            "Author: 홍길동\n"
+            "\n"
+            "S#1. 터미널 대합실 (새벽)\n"
+            "\n"
+            "민수가 창가를 본다.\n"
+            "\n"
+            "@민수\n"
+            "(낮게)\n"
+            "정말 가는 거지?\n"
+            "\n"
+            "암전.\n";
+
+        const auto doc = Screenplay::parseFountain(src, Screenplay::FormatStyle::Hollywood);
+        QCOMPARE(doc.format, Screenplay::FormatStyle::Korean);
+        QCOMPARE(doc.blocks.size(), 6);
+        QCOMPARE(doc.blocks[0].type, Screenplay::BlockType::SceneHeading);
+        QCOMPARE(doc.blocks[2].type, Screenplay::BlockType::Character);
+        QCOMPARE(doc.blocks[2].text, QString("민수"));
+        QCOMPARE(doc.blocks[3].type, Screenplay::BlockType::Parenthetical);
+        QCOMPARE(doc.blocks[4].type, Screenplay::BlockType::Dialogue);
+        QCOMPARE(doc.blocks[5].type, Screenplay::BlockType::Transition);
+
+        const QString serialized = Screenplay::toFountain(doc);
+        QVERIFY(serialized.contains("@민수"));
+        QVERIFY(serialized.contains("Format: korean"));
+
+        const auto again = Screenplay::parseFountain(serialized);
+        QCOMPARE(again.blocks, doc.blocks);
+        QCOMPARE(again.format, Screenplay::FormatStyle::Korean);
+    }
+
+    void keyboardFlowSwitchesElementsAndUndoRestoresCleanState() {
+        FakeFilePicker picker;
+        Backend backend(&picker, Screenplay::FormatStyle::Hollywood);
+        QVERIFY(!backend.dirty());
+
+        // Type scene heading, Enter -> Action
+        backend.updateBlockText(0, "INT. CAFE - DAY");
+        QVERIFY(backend.dirty());
+        backend.handleEnter(0, 15, "INT. CAFE - DAY");
+        QCOMPARE(backend.blockModel()->rowCount(), 2);
+        QCOMPARE(backend.activeBlock(), 1);
+        QCOMPARE(backend.activeBlockType(), static_cast<int>(Screenplay::BlockType::Action));
+
+        // Tab switches Action -> Character -> Parenthetical -> Dialogue
+        backend.handleTab(1, false);
+        QCOMPARE(backend.activeBlockType(), static_cast<int>(Screenplay::BlockType::Character));
+        backend.handleTab(1, false);
+        QCOMPARE(backend.activeBlockType(), static_cast<int>(Screenplay::BlockType::Parenthetical));
+        backend.handleTab(1, false);
+        QCOMPARE(backend.activeBlockType(), static_cast<int>(Screenplay::BlockType::Dialogue));
+
+        // Empty Dialogue + Enter collapses back to Action
+        backend.handleEnter(1, 0, "");
+        QCOMPARE(backend.blockModel()->rowCount(), 2);
+        QCOMPARE(backend.activeBlockType(), static_cast<int>(Screenplay::BlockType::Action));
+
+        // Save atomically, edit, then undo back to saved content -> clean again!
+        QTemporaryDir dir;
+        const QString savePath = dir.filePath("test.fountain");
+        QVERIFY(backend.saveToFile(savePath));
+        QVERIFY(!backend.dirty());
+
+        backend.updateBlockText(1, "A cup clatters onto the saucer.");
+        QVERIFY(backend.dirty());
+        backend.undo();
+        QVERIFY(!backend.dirty());
+        QVERIFY(backend.canRedo());
+        backend.redo();
+        QVERIFY(backend.dirty());
+    }
+
+    void autocompleteSuggestsCharactersAndLocations() {
+        QVector<Screenplay::Block> blocks{
+            {Screenplay::BlockType::SceneHeading, "INT. COFFEE SHOP - DAY"},
+            {Screenplay::BlockType::Action, "Rain taps the glass."},
+            {Screenplay::BlockType::Character, "MINJI"},
+            {Screenplay::BlockType::Dialogue, "Hi."},
+            {Screenplay::BlockType::Character, "MINJI"},
+            {Screenplay::BlockType::Dialogue, "Still here?"},
+            {Screenplay::BlockType::Character, "DAN"},
+            {Screenplay::BlockType::Dialogue, "Yes."},
+        };
+
+        const QStringList chars = Screenplay::suggestCharacters(blocks, "M");
+        QCOMPARE(chars, QStringList{"MINJI"});
+
+        const QStringList locs = Screenplay::suggestLocations(blocks, "INT. COF", Screenplay::FormatStyle::Hollywood, 2);
+        QCOMPARE(locs, QStringList{"INT. COFFEE SHOP"});
+
+        const QStringList tods = Screenplay::suggestLocations(blocks, "S#2. 카페 (", Screenplay::FormatStyle::Korean, 2);
+        QVERIFY(tods.contains("S#2. 카페 (낮)"));
+        QVERIFY(tods.contains("S#2. 카페 (밤)"));
+    }
+
+    void sceneNavigatorReordersScenesAndCountsStats() {
+        FakeFilePicker picker;
+        Backend backend(&picker, Screenplay::FormatStyle::Korean);
+        QTemporaryDir dir;
+        const QString path = dir.filePath("korean.fountain");
+        QVERIFY(write(path,
+                      "Title: 테스트\n"
+                      "Format: korean\n"
+                      "\n"
+                      "S#1. 첫 장면 (낮)\n\n"
+                      "지문 하나.\n\n"
+                      "@민수\n"
+                      "안녕!\n\n"
+                      "S#2. 둘째 장면 (밤)\n\n"
+                      "지문 둘.\n\n"
+                      "@지연\n"
+                      "반가워!\n"));
+        QVERIFY(backend.loadFromFile(path));
+        QCOMPARE(backend.sceneCount(), 2);
+        QCOMPARE(backend.dialogueCount(), 2);
+        QCOMPARE(backend.characterCount(), 2);
+        QVERIFY(backend.pageCount() >= 1);
+        QVERIFY(backend.estimatedMinutes() >= 1);
+
+        QVERIFY(backend.scenes()[0].toMap()["heading"].toString().contains("첫 장면"));
+        backend.moveScene(1, -1);
+        QVERIFY(backend.scenes()[0].toMap()["heading"].toString().contains("둘째 장면"));
+        QVERIFY(backend.dirty());
+    }
+
+    void exportsValidPdfForBothFormats() {
+        QTemporaryDir dir;
+        Screenplay::Document koDoc = Screenplay::parseFountain(
+            "Title: 새벽 첫차\nAuthor: 홍길동\nFormat: korean\n\n"
+            "S#1. 시외버스터미널 (새벽)\n\n"
+            "텅 빈 대합실.\n\n"
+            "@민수\n(낮은 목소리로)\n정말 떠나는 거야?\n\n"
+            "암전.\n");
+        const QString koPdf = dir.filePath("ko.pdf");
+        QString err;
+        QVERIFY2(ScreenplayPrinter::exportPdf(koDoc, koPdf, &err), qPrintable(err));
+        QFile fk(koPdf);
+        QVERIFY(fk.open(QIODevice::ReadOnly));
+        const QByteArray koBytes = fk.readAll();
+        QVERIFY(koBytes.startsWith("%PDF-"));
+        QVERIFY(koBytes.size() > 1500);
+
+        Screenplay::Document usDoc = Screenplay::parseFountain(
+            "Title: The First Bus\nAuthor: Alex\nFormat: hollywood\n\n"
+            "INT. BUS TERMINAL - DAWN\n\n"
+            "Lights hum.\n\n"
+            "MINJI\n(quietly)\nReady?\n\n"
+            "CUT TO:\n");
+        const QString usPdf = dir.filePath("us.pdf");
+        QVERIFY2(ScreenplayPrinter::exportPdf(usDoc, usPdf, &err), qPrintable(err));
+        QFile fu(usPdf);
+        QVERIFY(fu.open(QIODevice::ReadOnly));
+        const QByteArray usBytes = fu.readAll();
+        QVERIFY(usBytes.startsWith("%PDF-"));
+        QVERIFY(usBytes.size() > 1500);
+    }
+
+    void fakePickerReportsErrorsAndLoadsFiles() {
+        QTemporaryDir dir;
+        const QString path = dir.filePath("sample.fountain");
+        QVERIFY(write(path, "INT. ROOM - DAY\n\nHello.\n"));
+
+        FakeFilePicker picker;
+        Backend backend(&picker, Screenplay::FormatStyle::Hollywood);
+
+        picker.nextError = "Portal vanished";
+        backend.openWithDialog();
+        QVERIFY(backend.statusIsError());
+        QCOMPARE(backend.statusMessage(), QString("Portal vanished"));
+
+        picker.nextError.clear();
+        picker.nextPath = path;
+        backend.openWithDialog();
+        QVERIFY(!backend.statusIsError());
+        QCOMPARE(backend.fileName(), QString("sample.fountain"));
+        QCOMPARE(backend.sceneCount(), 1);
+    }
+
+    void themeFallsBack() {
+        QTemporaryDir dir;
+        Theme theme(dir.path());
+        QCOMPARE(theme.accent(), QColor("#FFD60A"));
+        QCOMPARE(theme.accentForeground(), QColor("black"));
+        QVERIFY(!theme.light());
+        QCOMPARE(theme.radius(), 0);
+    }
+
+    void themeReadsThePalette() {
+        QTemporaryDir dir;
+        QVERIFY(QDir(dir.path()).mkpath("theme"));
+        QVERIFY(write(dir.path() + "/theme/colors.toml", "mode = \"light\"\n"
+                                                         "theme_type = \"dark\"\n"
+                                                         "accent = \"#112233\"\n"
+                                                         "bg = #fafafa # paper\n"
+                                                         "foreground = '#202020'\n"
+                                                         "color1 = \"#aa0000\"\n"));
+
+        Theme theme(dir.path());
+        QCOMPARE(theme.accent(), QColor("#112233"));
+        QCOMPARE(theme.accentForeground(), QColor("white"));
+        QCOMPARE(theme.background(), QColor("#fafafa"));
+        QCOMPARE(theme.foreground(), QColor("#202020"));
+        QCOMPARE(theme.colors().value("red").value<QColor>(), QColor("#aa0000"));
+        QVERIFY(theme.light());
+    }
+
+    void themeAsksHyprlandAgainOnlyWhenItReloads() {
+        QTemporaryDir dir, hypr;
+        const QString command = fakeHyprctl(hypr.path());
+        QVERIFY(write(hypr.filePath("response.json"), "{\"int\":4}"));
+        QLocalServer events;
+        QVERIFY(events.listen(hypr.filePath("events.sock")));
+
+        Theme theme(dir.path(), nullptr, command, events.fullServerName());
+        QTRY_VERIFY(events.hasPendingConnections());
+        QLocalSocket *hyprland = events.nextPendingConnection();
+        QTRY_COMPARE(lines(hypr.filePath("calls")), 2);
+        QTRY_COMPARE(theme.radius(), 4);
+
+        QVERIFY(write(hypr.filePath("response.json"), "{\"int\":10}"));
+        QTest::qWait(300);
+        QCOMPARE(lines(hypr.filePath("calls")), 2);
+        hyprland->write("activewindow>>kitty,~\nconfigrel");
+        hyprland->flush();
+        QTest::qWait(100);
+        QCOMPARE(lines(hypr.filePath("calls")), 2);
+        hyprland->write("oaded>>\n");
+        QTRY_COMPARE(theme.radius(), 10);
+        QCOMPARE(lines(hypr.filePath("calls")), 3);
+    }
+
+    void themeReachesHyprlandOnceItListens() {
+        QTemporaryDir dir, hypr;
+        const QString command = fakeHyprctl(hypr.path());
+        QVERIFY(write(hypr.filePath("response.json"), "{\"int\":4}"));
+        Theme theme(dir.path(), nullptr, command, hypr.filePath("events.sock"));
+        QTRY_COMPARE(theme.radius(), 4);
+
+        QVERIFY(write(hypr.filePath("response.json"), "{\"int\":8}"));
+        QLocalServer events;
+        QVERIFY(events.listen(hypr.filePath("events.sock")));
+        QTRY_VERIFY_WITH_TIMEOUT(events.hasPendingConnections(), 5000);
+        QTRY_COMPARE(theme.radius(), 8);
+    }
+
+    void translatorFallsBackToEnglish() {
+        QTemporaryDir dir;
+        Translator translator(dir.path() + "/language", dir.path());
+        QCOMPARE(translator.language(), QString("en"));
+        QVERIFY(translator.translate("Main", "Save").isNull());
+    }
+
+    void translatorFollowsTheLanguageFile() {
+        QTemporaryDir dir;
+        QVERIFY(write(dir.path() + "/language", "pt-BR\n"));
+        QVERIFY(write(dir.path() + "/pt.json", R"({"Save": "Guardar", "Open": "Abrir"})"));
+        QVERIFY(write(dir.path() + "/pt-BR.json", R"({"Save": "Salvar"})"));
+
+        Translator translator(dir.path() + "/language", dir.path());
+        QCOMPARE(translator.language(), QString("pt-BR"));
+        QCOMPARE(translator.translate("Main", "Save"), QString("Salvar"));
+        QCOMPARE(translator.translate("Main", "Open"), QString("Abrir"));
+        QVERIFY(translator.translate("Main", "Quit").isNull());
+    }
+
+    void translatorSeesAFirstPick() {
+        QTemporaryDir dir;
+        QVERIFY(write(dir.path() + "/da.json", R"({"Save": "Gem"})"));
+        Translator translator(dir.path() + "/omarchy/language", dir.path());
+        QVERIFY(QDir(dir.path()).mkpath("omarchy"));
+        QVERIFY(write(dir.path() + "/omarchy/language", "da\n"));
+        QTRY_COMPARE(translator.translate("Main", "Save"), QString("Gem"));
+    }
+
+    void translatorPicksPluralForms() {
+        QTemporaryDir dir;
+        QVERIFY(write(dir.path() + "/language", "ru\n"));
+        QVERIFY(write(dir.path() + "/en.json", R"({"%n clips": {"one": "%n clip", "other": "%n clips"},
+                                                   "%n files": {"one": "%n file", "other": "%n files"}})"));
+        QVERIFY(write(dir.path() + "/ru.json", R"({"%n clips": {"one": "%n клип", "few": "%n клипа", "many": "%n клипов", "other": "%n клипа"}})"));
+
+        Translator translator(dir.path() + "/language", dir.path());
+        QCOMPARE(translator.translate("Main", "%n clips", nullptr, 21), QString("%n клип"));
+        QCOMPARE(translator.translate("Main", "%n clips", nullptr, 22), QString("%n клипа"));
+        QCOMPARE(translator.translate("Main", "%n clips", nullptr, 25), QString("%n клипов"));
+        QCOMPARE(translator.translate("Main", "%n files", nullptr, 21), QString("%n files"));
+    }
+
+    void englishCatalogListsEveryString() {
+        const QString sources = QFileInfo(QFINDTESTDATA("../src/Main.qml")).absolutePath();
+        QStringList problems;
+        const QMap<QString, bool> used = translatables(sources, &problems);
+        const QJsonObject english = readCatalog(sources + "/i18n/en.json");
+        for (auto it = used.begin(); it != used.end(); ++it) {
+            const QJsonValue value = english.value(it.key());
+            if (value.isUndefined())
+                problems << "missing from en.json: " + it.key();
+            else if (it.value() && (value.toObject().keys() != QStringList{"one", "other"}
+                                    || value.toObject().value("other").toString() != it.key()))
+                problems << "counted, so needs its one and other forms: " + it.key();
+            else if (!it.value() && value.toString() != it.key())
+                problems << "should be itself: " + it.key();
+        }
+        for (const QString &key : english.keys())
+            if (!used.contains(key))
+                problems << "in en.json but no source translates it: " + key;
+        QVERIFY2(problems.isEmpty(), qPrintable(problems.join('\n')));
+    }
+
+    void catalogsMatchTheEnglishOne() {
+        const QString folder = QFileInfo(QFINDTESTDATA("../src/i18n/en.json")).absolutePath();
+        const QJsonObject english = readCatalog(folder + "/en.json");
+        QStringList problems;
+        for (const QFileInfo &file : QDir(folder).entryInfoList({"*.json"}, QDir::Files)) {
+            const QString code = file.completeBaseName();
+            const QJsonObject catalog = readCatalog(file.filePath());
+            if (catalog.isEmpty())
+                problems << code + ": not a JSON object, or empty";
+            QSet<QString> categories{"other", Translator::pluralCategory(code, 1000000)};
+            for (long long n = 0; n <= 1000; ++n)
+                categories << Translator::pluralCategory(code, n);
+            for (auto it = catalog.begin(); it != catalog.end(); ++it) {
+                const QString where = code + ": " + it.key() + ": ";
+                const QJsonValue source = english.value(it.key());
+                if (source.isUndefined()) {
+                    problems << where + "not in en.json";
+                } else if (source.isString()) {
+                    if (!it.value().isString() || it.value().toString().isEmpty())
+                        problems << where + "needs a translation";
+                    else if (placeholders(it.value().toString()) != placeholders(it.key()))
+                        problems << where + "has other placeholders than the English";
+                } else {
+                    const QJsonObject forms = it.value().toObject();
+                    const QStringList wanted = placeholders(source.toObject().value("other").toString());
+                    for (const QString &category : categories)
+                        if (forms.value(category).toString().isEmpty())
+                            problems << where + "needs its " + category + " form";
+                    for (auto form = forms.begin(); form != forms.end(); ++form) {
+                        const QStringList has = placeholders(form.value().toString());
+                        QStringList needed = wanted;
+                        if (form.key() != "other")
+                            needed.removeIf([&](const QString &p) { return p.endsWith('n') && !has.contains(p); });
+                        if (has != needed)
+                            problems << where + form.key() + " has other placeholders than the English";
+                    }
+                }
+            }
+        }
+        QVERIFY2(problems.isEmpty(), qPrintable(problems.join('\n')));
+    }
+
+    void windowLoadsAndAnswersTheKeyboard() {
+        QTemporaryDir dir;
+        Translator translator(dir.path() + "/language");
+        QCoreApplication::installTranslator(&translator);
+        Theme theme(dir.path());
+        FakeFilePicker picker;
+        Backend backend(&picker, Screenplay::FormatStyle::Hollywood);
+
+        QQmlApplicationEngine engine;
+        QStringList warnings;
+        connect(&engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errors) {
+            for (const auto &error : errors)
+                warnings << error.toString();
+        });
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.load(QUrl("qrc:/Main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        window->requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(window));
+
+        // Verify highlighted button caption uses accentForeground.
+        auto *pdfBtn = item(window->contentItem(), "exportPdfBtn");
+        QVERIFY(pdfBtn);
+        QCOMPARE(pdfBtn->property("contentItem").value<QQuickItem *>()->property("color").value<QColor>(),
+                 theme.accentForeground());
+
+        // Toggle Hollywood -> Korean format via shortcut.
+        QTest::keyClick(window, Qt::Key_F, Qt::ControlModifier | Qt::ShiftModifier);
+        QCOMPARE(backend.format(), static_cast<int>(Screenplay::FormatStyle::Korean));
+
+        // Open Shortcuts overlay with F1 and dismiss with Escape.
+        auto *help = window->findChild<QObject *>("help");
+        QVERIFY(help);
+        QTest::keyClick(window, Qt::Key_F1);
+        QTRY_VERIFY(help->property("opened").toBool());
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!help->property("visible").toBool());
+
+        // Open Title Page dialog with Ctrl+T and dismiss with Escape.
+        auto *titleDialog = window->findChild<QObject *>("titleDialog");
+        QVERIFY(titleDialog);
+        QTest::keyClick(window, Qt::Key_T, Qt::ControlModifier);
+        QTRY_VERIFY(titleDialog->property("opened").toBool());
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!titleDialog->property("visible").toBool());
+
+        // Toggle Print Preview with Ctrl+P and check the painted item renders.
+        QTest::keyClick(window, Qt::Key_P, Qt::ControlModifier);
+        auto *previewLabel = item(window->contentItem(), "previewPageLabel");
+        QVERIFY(previewLabel);
+        QTRY_VERIFY(previewLabel->property("text").toString().contains("Page 1"));
+
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
+        QCoreApplication::removeTranslator(&translator);
+    }
+};
+
+QTEST_MAIN(KongMovieTests)
+#include "kongmovie_tests.moc"
