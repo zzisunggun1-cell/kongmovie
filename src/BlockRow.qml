@@ -394,8 +394,8 @@ Item {
                             event.accepted = true
                             return
                         }
-                        if (event.key === Qt.Key_Tab
-                            || (row.suggestionPicked && (event.key === Qt.Key_Return || event.key === Qt.Key_Enter))) {
+                        if (row.suggestionPicked
+                            && (event.key === Qt.Key_Tab || event.key === Qt.Key_Return || event.key === Qt.Key_Enter)) {
                             backend.applySuggestion(row.index, backend.suggestions[row.suggestionIndex])
                             row.suggestionPicked = false
                             event.accepted = true

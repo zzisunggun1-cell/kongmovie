@@ -1131,6 +1131,18 @@ private slots:
         QTest::keyClick(window, Qt::Key_Return);
         QTRY_COMPARE(backend.blockModel()->rowCount(), 4);
         QCOMPARE(backend.activeBlockType(), static_cast<int>(Screenplay::BlockType::Dialogue));
+        // Cycling empty blocks with Tab must NOT accidentally insert a character suggestion.
+        QQuickItem *editor3 = nullptr;
+        QTRY_VERIFY((editor3 = item(window->contentItem(), "editor_3")) != nullptr);
+        QTRY_VERIFY(editor3->property("activeFocus").toBool());
+        QTest::keyClick(window, Qt::Key_Tab); // Dialogue -> Character (suggestions popup opens with MINJI)
+        QCOMPARE(backend.activeBlockType(), static_cast<int>(Screenplay::BlockType::Character));
+        QTest::keyClick(window, Qt::Key_Tab); // Character -> Parenthetical (must NOT insert MINJI)
+        QCOMPARE(backend.activeBlockType(), static_cast<int>(Screenplay::BlockType::Parenthetical));
+        QCOMPARE(backend.blockModel()->data(backend.blockModel()->index(3), BlockModel::TextRole).toString(), QString());
+        QTest::keyClick(window, Qt::Key_Tab); // Parenthetical -> Dialogue
+        QCOMPARE(backend.activeBlockType(), static_cast<int>(Screenplay::BlockType::Dialogue));
+        QCOMPARE(backend.blockModel()->data(backend.blockModel()->index(3), BlockModel::TextRole).toString(), QString());
 
         // Toggle Hollywood -> Korean format via shortcut.
         QTest::keyClick(window, Qt::Key_F, Qt::ControlModifier | Qt::ShiftModifier);
