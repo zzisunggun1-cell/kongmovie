@@ -1102,6 +1102,12 @@ private slots:
                                      "  p9 = hdr.split('paraPr id=\"9\"')[1].split('</hh:paraPr>')[0]\n"
                                      "  assert '<hc:intent value=\"-10400\"' in p9 and '<hc:left value=\"0\"' in p9\n"
                                      "  assert 'paraPrIDRef=\"9\"' in sec\n"
+                                     "  # Title page hides page number; body starts fresh page numbering at 1.\n"
+                                     "  title_p = sec.split('<hp:p ')[1].split('</hp:p>')[0]\n"
+                                     "  assert 'hideFirstPageNum=\"1\"' in title_p and '<hp:pageHiding' in title_p\n"
+                                     "  assert '<hp:pageNum' not in title_p\n"
+                                     "  body_p = sec.split('pageBreak=\"1\"')[1].split('</hp:p>')[0]\n"
+                                     "  assert '<hp:newNum num=\"1\" numType=\"PAGE\"/>' in body_p and '<hp:pageNum' in body_p\n"
                                      "  p = sec.split('paraPrIDRef=\"9\"')[1].split('</hp:p>')[0]\n"
                                      "  assert '민수<hp:tab' in p and '(낮게)' in p and '이제 출발해요.' in p\n",
                                      koHwpxPath});

@@ -527,7 +527,24 @@ QString buildSection0Xml(const Screenplay::Document &doc, ScreenplayPrinter::Pag
                                       ? QStringLiteral("-")
                                       : QString();
 
-    const QString secPrXml = QStringLiteral(
+    const bool hasTitlePage = !doc.titlePage.isEmpty();
+    const bool hideDocPage1 = hasTitlePage || !pageNumOpts.startFromFirstPage;
+    const QString pageNumCtrlXml = QStringLiteral(
+                                       "      <hp:ctrl>\n"
+                                       "        <hp:pageNum pos=\"%1\" formatType=\"DIGIT\" sideChar=\"%2\"/>\n"
+                                       "      </hp:ctrl>\n")
+                                       .arg(pageNumPos, xmlEscape(pageNumSideChar));
+    const QString pageHidingCtrlXml = QStringLiteral(
+        "      <hp:ctrl>\n"
+        "        <hp:pageHiding hideHeader=\"0\" hideFooter=\"0\" hideMasterPage=\"0\" "
+        "hideBorder=\"0\" hideFill=\"0\" hidePageNum=\"1\"/>\n"
+        "      </hp:ctrl>\n");
+    const QString newPageNumCtrlXml = QStringLiteral(
+        "      <hp:ctrl>\n"
+        "        <hp:newNum num=\"1\" numType=\"PAGE\"/>\n"
+        "      </hp:ctrl>\n");
+
+    QString secPrXml = QStringLiteral(
         "      <hp:secPr id=\"\" textDirection=\"HORIZONTAL\" spaceColumns=\"1134\" tabStop=\"8000\" "
         "tabStopVal=\"4000\" tabStopUnit=\"HWPUNIT\" outlineShapeIDRef=\"1\" memoShapeIDRef=\"0\" "
         "textVerticalWidthHead=\"0\" masterPageCnt=\"0\">\n"
@@ -560,11 +577,8 @@ QString buildSection0Xml(const Screenplay::Document &doc, ScreenplayPrinter::Pag
         "      </hp:secPr>\n"
         "      <hp:ctrl>\n"
         "        <hp:colPr id=\"\" type=\"NEWSPAPER\" layout=\"LEFT\" colCount=\"1\" sameSz=\"1\" sameGap=\"0\"/>\n"
-        "      </hp:ctrl>\n"
-        "      <hp:ctrl>\n"
-        "        <hp:pageNum pos=\"%10\" formatType=\"DIGIT\" sideChar=\"%11\"/>\n"
         "      </hp:ctrl>\n")
-                                 .arg(pageNumOpts.startFromFirstPage ? 0 : 1)
+                                 .arg(hideDocPage1 ? 1 : 0)
                                  .arg(pageW)
                                  .arg(pageH)
                                  .arg(headerH)
@@ -572,8 +586,21 @@ QString buildSection0Xml(const Screenplay::Document &doc, ScreenplayPrinter::Pag
                                  .arg(marginL)
                                  .arg(marginR)
                                  .arg(marginT)
-                                 .arg(marginB)
-                                 .arg(pageNumPos, xmlEscape(pageNumSideChar));
+                                 .arg(marginB);
+    if (hasTitlePage) {
+        secPrXml += pageHidingCtrlXml;
+    } else {
+        secPrXml += pageNumCtrlXml;
+        if (!pageNumOpts.startFromFirstPage)
+            secPrXml += pageHidingCtrlXml;
+    }
+
+    QString bodyStartCtrlXml;
+    if (hasTitlePage) {
+        bodyStartCtrlXml = newPageNumCtrlXml + pageNumCtrlXml;
+        if (!pageNumOpts.startFromFirstPage)
+            bodyStartCtrlXml += pageHidingCtrlXml;
+    }
 
     QString xml = QStringLiteral(
         "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\" ?>\n"
@@ -597,7 +624,8 @@ QString buildSection0Xml(const Screenplay::Document &doc, ScreenplayPrinter::Pag
     quint32 paraId = 1;
     bool firstPara = true;
 
-    auto appendParagraph = [&](int paraPrId, int charPrId, const QString &text, bool pageBreak = false) {
+    auto appendParagraph = [&](int paraPrId, int charPrId, const QString &text, bool pageBreak = false,
+                               const QString &extraCtrlXml = {}) {
         const QStringList lines = text.split('\n');
         for (int li = 0; li < lines.size(); ++li) {
             const bool isFirstOverall = firstPara;
@@ -612,6 +640,8 @@ QString buildSection0Xml(const Screenplay::Document &doc, ScreenplayPrinter::Pag
             xml += QStringLiteral("    <hp:run charPrIDRef=\"%1\">\n").arg(charPrId);
             if (isFirstOverall)
                 xml += secPrXml;
+            if (li == 0 && !extraCtrlXml.isEmpty())
+                xml += extraCtrlXml;
             xml += QStringLiteral("      <hp:t>%1</hp:t>\n").arg(xmlEscape(lines[li]));
             xml += QStringLiteral("    </hp:run>\n");
             xml += QStringLiteral("  </hp:p>\n");
@@ -648,7 +678,8 @@ QString buildSection0Xml(const Screenplay::Document &doc, ScreenplayPrinter::Pag
         bool trailingTab = false;
     };
 
-    auto appendRichParagraph = [&](int paraPrId, const QVector<InlineRun> &runs, bool pageBreak = false) {
+    auto appendRichParagraph = [&](int paraPrId, const QVector<InlineRun> &runs, bool pageBreak = false,
+                                   const QString &extraCtrlXml = {}) {
         const bool isFirstOverall = firstPara;
         firstPara = false;
         const bool brk = pageBreak && !isFirstOverall;
@@ -665,6 +696,8 @@ QString buildSection0Xml(const Screenplay::Document &doc, ScreenplayPrinter::Pag
             xml += QStringLiteral("    <hp:run charPrIDRef=\"%1\">\n").arg(r.charPrId);
             if (isFirstOverall && ri == 0)
                 xml += secPrXml;
+            if (ri == 0 && !extraCtrlXml.isEmpty())
+                xml += extraCtrlXml;
             if (r.trailingTab) {
                 xml += QStringLiteral("      <hp:t>%1<hp:tab width=\"%2\" leader=\"0\" type=\"0\"/></hp:t>\n")
                            .arg(xmlEscape(r.text))
@@ -702,6 +735,7 @@ QString buildSection0Xml(const Screenplay::Document &doc, ScreenplayPrinter::Pag
             continue;
 
         const bool brk = needBodyPageBreak && !bodyEmitted;
+        const QString startCtrl = brk ? bodyStartCtrlXml : QString();
         bodyEmitted = true;
 
         // Match Korean PDF layout 1:1: Character in the left column (tab stop at
@@ -739,7 +773,7 @@ QString buildSection0Xml(const Screenplay::Document &doc, ScreenplayPrinter::Pag
                 } else if (!dlgLines.isEmpty()) {
                     firstLineRuns.push_back({CharBody, dlgLines.first(), false});
                 }
-                appendRichParagraph(ParaKoreanPaired, firstLineRuns, brk);
+                appendRichParagraph(ParaKoreanPaired, firstLineRuns, brk, startCtrl);
 
                 for (int li = 1; li < dlgLines.size(); ++li)
                     appendParagraph(ParaDialogue, CharBody, dlgLines[li], false);
@@ -755,24 +789,24 @@ QString buildSection0Xml(const Screenplay::Document &doc, ScreenplayPrinter::Pag
             QString text = Screenplay::formatDisplayHeading(trimmed, sceneNum, doc.format);
             if (!korean)
                 text = QStringLiteral("%1   %2").arg(sceneNum).arg(text);
-            appendParagraph(ParaScene, CharScene, text, brk);
+            appendParagraph(ParaScene, CharScene, text, brk, startCtrl);
             break;
         }
         case Screenplay::BlockType::Action:
-            appendParagraph(ParaAction, CharBody, trimmed, brk);
+            appendParagraph(ParaAction, CharBody, trimmed, brk, startCtrl);
             break;
         case Screenplay::BlockType::Character:
-            appendParagraph(ParaCharacter, CharCharacter, korean ? trimmed : trimmed.toUpper(), brk);
+            appendParagraph(ParaCharacter, CharCharacter, korean ? trimmed : trimmed.toUpper(), brk, startCtrl);
             break;
         case Screenplay::BlockType::Parenthetical: {
-            appendParagraph(ParaParen, CharParen, normalizeParen(trimmed), brk);
+            appendParagraph(ParaParen, CharParen, normalizeParen(trimmed), brk, startCtrl);
             break;
         }
         case Screenplay::BlockType::Dialogue:
-            appendParagraph(ParaDialogue, CharBody, trimmed, brk);
+            appendParagraph(ParaDialogue, CharBody, trimmed, brk, startCtrl);
             break;
         case Screenplay::BlockType::Transition:
-            appendParagraph(ParaTransition, CharTransition, korean ? trimmed : trimmed.toUpper(), brk);
+            appendParagraph(ParaTransition, CharTransition, korean ? trimmed : trimmed.toUpper(), brk, startCtrl);
             break;
         }
     }
