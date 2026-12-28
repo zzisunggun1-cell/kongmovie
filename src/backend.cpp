@@ -534,6 +534,10 @@ Backend::Backend(FilePicker *picker, Screenplay::FormatStyle defaultFormat, QObj
     m_autoSaveTimer.setInterval(10000);
     connect(&m_autoSaveTimer, &QTimer::timeout, this, &Backend::performAutoSave);
 
+    m_viewStateSaveTimer.setSingleShot(true);
+    m_viewStateSaveTimer.setInterval(400);
+    connect(&m_viewStateSaveTimer, &QTimer::timeout, this, &Backend::flushEditorViewState);
+
     m_statusClearTimer.setSingleShot(true);
     m_statusClearTimer.setInterval(4500);
     connect(&m_statusClearTimer, &QTimer::timeout, this, [this] {
@@ -751,6 +755,81 @@ void Backend::performAutoSave() {
         return;
     }
     saveToFile(m_filePath, true);
+}
+
+void Backend::updateEditorViewState(int cursorBlock, int cursorPos, int topBlock, double topOffset) {
+    const int count = m_model.rowCount();
+    if (count <= 0)
+        return;
+    const int clampedCursorBlock = std::clamp(cursorBlock, 0, count - 1);
+    const int maxCursor = static_cast<int>(m_model.blocks()[clampedCursorBlock].text.size());
+    const int clampedCursorPos = (cursorPos < 0) ? maxCursor : std::clamp(cursorPos, 0, maxCursor);
+    const int clampedTopBlock = std::clamp(topBlock, 0, count - 1);
+
+    if (m_savedCursorBlock == clampedCursorBlock && m_savedCursorPos == clampedCursorPos
+        && m_savedTopBlock == clampedTopBlock && std::abs(m_savedTopOffset - topOffset) < 0.5) {
+        return;
+    }
+    m_savedCursorBlock = clampedCursorBlock;
+    m_savedCursorPos = clampedCursorPos;
+    m_savedTopBlock = clampedTopBlock;
+    m_savedTopOffset = topOffset;
+    if (!m_filePath.isEmpty() && qEnvironmentVariableIsEmpty("OMARCHY_LOOK_SCREENSHOT"))
+        m_viewStateSaveTimer.start();
+}
+
+void Backend::flushEditorViewState() {
+    m_viewStateSaveTimer.stop();
+    saveEditorViewStateNow();
+}
+
+void Backend::saveEditorViewStateNow() const {
+    if (m_filePath.isEmpty() || !qEnvironmentVariableIsEmpty("OMARCHY_LOOK_SCREENSHOT"))
+        return;
+    const QString key = QString::fromLatin1(
+        m_filePath.toUtf8().toBase64(QByteArray::Base64UrlEncoding | QByteArray::OmitTrailingEquals));
+    QSettings settings("kongmovie", "kongmovie");
+    settings.beginGroup("viewState");
+    settings.beginGroup(key);
+    settings.setValue("cursorBlock", m_savedCursorBlock);
+    settings.setValue("cursorPos", m_savedCursorPos);
+    settings.setValue("topBlock", m_savedTopBlock);
+    settings.setValue("topOffset", m_savedTopOffset);
+    settings.endGroup();
+    settings.endGroup();
+    settings.sync();
+}
+
+void Backend::loadEditorViewStateForFile(const QString &scriptPath) {
+    m_hasSavedViewState = false;
+    m_savedCursorBlock = 0;
+    m_savedCursorPos = 0;
+    m_savedTopBlock = 0;
+    m_savedTopOffset = 0.0;
+
+    const int count = m_model.rowCount();
+    if (scriptPath.isEmpty() || count <= 0 || !qEnvironmentVariableIsEmpty("OMARCHY_LOOK_SCREENSHOT"))
+        return;
+
+    const QString key = QString::fromLatin1(
+        scriptPath.toUtf8().toBase64(QByteArray::Base64UrlEncoding | QByteArray::OmitTrailingEquals));
+    QSettings settings("kongmovie", "kongmovie");
+    settings.beginGroup("viewState");
+    settings.beginGroup(key);
+    if (settings.contains("cursorBlock") || settings.contains("topBlock")) {
+        const int cb = std::clamp(settings.value("cursorBlock", 0).toInt(), 0, count - 1);
+        const int maxPos = static_cast<int>(m_model.blocks()[cb].text.size());
+        const int cp = std::clamp(settings.value("cursorPos", 0).toInt(), 0, maxPos);
+        const int tb = std::clamp(settings.value("topBlock", cb).toInt(), 0, count - 1);
+        const double to = settings.value("topOffset", 0.0).toDouble();
+        m_savedCursorBlock = cb;
+        m_savedCursorPos = cp;
+        m_savedTopBlock = tb;
+        m_savedTopOffset = to;
+        m_hasSavedViewState = (cb > 0 || cp > 0 || tb > 0 || std::abs(to) > 0.5);
+    }
+    settings.endGroup();
+    settings.endGroup();
 }
 
 int Backend::findActiveBlock() const {
@@ -1488,6 +1567,7 @@ void Backend::refreshTranslations() {
 }
 
 void Backend::newDocument() {
+    flushEditorViewState();
     m_doc = Screenplay::Document{};
     m_doc.format = m_defaultFormat;
     m_doc.hasExplicitFormat = true;
@@ -1505,6 +1585,11 @@ void Backend::newDocument() {
     m_lastEditBlock = -1;
     m_lastEditMs = 0;
     m_activeBlock = 0;
+    m_hasSavedViewState = false;
+    m_savedCursorBlock = 0;
+    m_savedCursorPos = 0;
+    m_savedTopBlock = 0;
+    m_savedTopOffset = 0.0;
     setAllSelected(false);
     m_spellChecker.clearIgnoredWords();
     m_savedFountain = Screenplay::toFountain(m_doc);
@@ -1523,6 +1608,7 @@ void Backend::newDocument() {
 }
 
 bool Backend::loadFromFile(const QString &path) {
+    flushEditorViewState();
     QFile file(path);
     if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) {
         setStatus(StatusKind::OpenFailed, QFileInfo(path).fileName(), true);
@@ -1533,6 +1619,7 @@ bool Backend::loadFromFile(const QString &path) {
     m_model.resetBlocks(m_doc.blocks);
     m_filePath = QFileInfo(path).absoluteFilePath();
     loadNotesForFile(m_filePath);
+    loadEditorViewStateForFile(m_filePath);
     if (qEnvironmentVariableIsEmpty("OMARCHY_LOOK_SCREENSHOT")) {
         QSettings settings("kongmovie", "kongmovie");
         settings.setValue("lastFilePath", m_filePath);
@@ -1543,7 +1630,7 @@ bool Backend::loadFromFile(const QString &path) {
     m_redoStack.clear();
     m_lastEditBlock = -1;
     m_lastEditMs = 0;
-    m_activeBlock = 0;
+    m_activeBlock = m_savedCursorBlock;
     setAllSelected(false);
     m_spellChecker.clearIgnoredWords();
 
@@ -1557,7 +1644,12 @@ bool Backend::loadFromFile(const QString &path) {
     rebuildDerivedState();
     updateDirty();
     setStatus(StatusKind::Opened, QFileInfo(path).fileName());
-    requestFocus(0, 0);
+    if (m_hasSavedViewState) {
+        ++m_viewRestoreId;
+        emit viewStateRestoreRequested();
+    } else {
+        requestFocus(0, 0);
+    }
     return true;
 }
 
@@ -1582,6 +1674,7 @@ bool Backend::saveToFile(const QString &path, bool isAutoSave) {
 
     m_filePath = QFileInfo(path).absoluteFilePath();
     saveNotesToSidecar();
+    saveEditorViewStateNow();
     if (qEnvironmentVariableIsEmpty("OMARCHY_LOOK_SCREENSHOT")) {
         QSettings settings("kongmovie", "kongmovie");
         settings.setValue("lastFilePath", m_filePath);

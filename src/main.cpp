@@ -82,6 +82,7 @@ int main(int argc, char *argv[]) {
     Theme theme;
     Backend backend(nullptr, defaultFormat);
     QObject::connect(&translator, &Translator::changed, &backend, &Backend::refreshTranslations);
+    QObject::connect(&app, &QCoreApplication::aboutToQuit, &backend, &Backend::flushEditorViewState);
 
     const QStringList args = parser.positionalArguments();
     if (!args.isEmpty() && QFileInfo::exists(args.first())) {

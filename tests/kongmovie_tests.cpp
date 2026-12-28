@@ -1412,6 +1412,55 @@ private slots:
         QTRY_VERIFY(!backend.dirty());
     }
 
+    void restoresEditorCursorAndScrollPositionOnReopen() {
+        QTemporaryDir dir;
+        const QString path = dir.filePath("resume_view_state.fountain");
+        QString fountain;
+        for (int s = 1; s <= 18; ++s) {
+            fountain += QString("S#%1. 장소 %1 (밤)\n\n").arg(s);
+            fountain += QString("장면 %1의 지문 내용이 이어집니다. 인물이 천천히 걸어 들어온다.\n\n").arg(s);
+        }
+        QVERIFY(write(path, fountain.toUtf8()));
+
+        // Session 1: open script, record cursor on block 24 (pos 7) while scrolled down to block 20.
+        FakeFilePicker picker;
+        Backend session1(&picker, Screenplay::FormatStyle::Korean);
+        QVERIFY(session1.loadFromFile(path));
+        QVERIFY(session1.blockModel()->rowCount() >= 30);
+        session1.updateEditorViewState(24, 7, 20, -12.0);
+        session1.flushEditorViewState();
+
+        // Session 2: cold restart (loadFromFile before loading QML, matching main.cpp).
+        Translator translator(dir.path() + "/language");
+        Theme theme(dir.path());
+        Backend session2(&picker, Screenplay::FormatStyle::Korean);
+        QVERIFY(session2.loadFromFile(path));
+        QCOMPARE(session2.savedCursorBlock(), 24);
+        QCOMPARE(session2.savedCursorPos(), 7);
+        QCOMPARE(session2.savedTopBlock(), 20);
+        QCOMPARE(session2.activeBlock(), 24);
+
+        QQmlApplicationEngine engine;
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("backend", &session2);
+        engine.load(QUrl("qrc:/Main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        window->requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(window));
+
+        auto *blockList = item(window->contentItem(), "blockList");
+        QVERIFY(blockList);
+        QTRY_VERIFY(blockList->property("contentY").toDouble() > 300.0);
+        QQuickItem *editor24 = nullptr;
+        QTRY_VERIFY((editor24 = item(window->contentItem(), "editor_24")) != nullptr);
+        QTRY_VERIFY(editor24->property("activeFocus").toBool());
+        QTRY_COMPARE(editor24->property("cursorPosition").toInt(), 7);
+    }
+
     void fakePickerReportsErrorsAndLoadsFiles() {
         QTemporaryDir dir;
         const QString path = dir.filePath("sample.fountain");

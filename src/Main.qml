@@ -144,12 +144,19 @@ ApplicationWindow {
     }
 
     function runAction(actionName) {
-        if (actionName === "new")
+        if (actionName === "new") {
+            blockList.captureViewState()
+            backend.flushEditorViewState()
             backend.newDocument()
-        else if (actionName === "open")
+        } else if (actionName === "open") {
+            blockList.captureViewState()
+            backend.flushEditorViewState()
             backend.openWithDialog()
-        else if (actionName === "quit")
+        } else if (actionName === "quit") {
+            blockList.captureViewState()
+            backend.flushEditorViewState()
             Qt.quit()
+        }
     }
 
     function elementLabel(typeInt) {
@@ -190,6 +197,8 @@ ApplicationWindow {
     }
 
     onClosing: (close) => {
+        blockList.captureViewState()
+        backend.flushEditorViewState()
         if (backend.dirty && pendingAction !== "forceQuit") {
             close.accepted = false
             pendingAction = "quit"
@@ -1316,7 +1325,77 @@ ApplicationWindow {
                                         boundsBehavior: Flickable.StopAtBounds
 
                                         property bool userScrolling: false
+                                        property bool restoringView: false
+                                        property bool pendingViewRestore: false
+                                        property int lastAppliedRestoreId: 0
                                         property int handledFocusId: -1
+                                        property int lastTrackedCursorBlock: 0
+                                        property int lastTrackedCursorPos: 0
+
+                                        function captureViewState() {
+                                            if (restoringView || height <= 0 || count <= 0)
+                                                return
+                                            let topIdx = indexAt(width * 0.5, contentY + 8)
+                                            if (topIdx < 0)
+                                                topIdx = indexAt(width * 0.5, contentY + 48)
+                                            if (topIdx < 0)
+                                                topIdx = Math.max(0, Math.min(count - 1, backend.activeBlock))
+                                            const topItem = itemAtIndex(topIdx)
+                                            const topOff = topItem ? (topItem.y - contentY) : 0.0
+                                            const curBlock = Math.max(0, Math.min(count - 1, lastTrackedCursorBlock))
+                                            backend.updateEditorViewState(curBlock, lastTrackedCursorPos, topIdx, topOff)
+                                        }
+
+                                        function applySavedViewState() {
+                                            if (count <= 0 || backend.viewRestoreId <= lastAppliedRestoreId)
+                                                return
+                                            if (height <= 0) {
+                                                pendingViewRestore = true
+                                                return
+                                            }
+                                            pendingViewRestore = false
+                                            lastAppliedRestoreId = backend.viewRestoreId
+                                            const topBlock = Math.max(0, Math.min(count - 1, backend.savedTopBlock))
+                                            const topOff = backend.savedTopOffset
+                                            const curBlock = Math.max(0, Math.min(count - 1, backend.savedCursorBlock))
+                                            const curPos = backend.savedCursorPos
+                                            lastTrackedCursorBlock = curBlock
+                                            lastTrackedCursorPos = curPos
+
+                                            restoringView = true
+                                            userScrolling = true
+                                            editorScroller.stop()
+                                            scrollAnim.stop()
+                                            positionViewAtIndex(topBlock, ListView.Beginning)
+                                            Qt.callLater(() => {
+                                                const topItem = itemAtIndex(topBlock)
+                                                if (topItem) {
+                                                    const minY = originY
+                                                    const maxY = Math.max(originY, originY + contentHeight - height)
+                                                    contentY = Math.max(minY, Math.min(maxY, topItem.y - topOff))
+                                                }
+                                                if (!win.findBarOpen && !win.modalOpen) {
+                                                    const curItem = itemAtIndex(curBlock)
+                                                    if (curItem && typeof curItem.focusEditor === "function") {
+                                                        const inView = (curItem.y + curItem.height >= contentY) && (curItem.y <= contentY + height)
+                                                        if (inView)
+                                                            curItem.focusEditor(curPos, true)
+                                                    }
+                                                }
+                                                blockList.restoringView = false
+                                                blockList.userScrolling = false
+                                            })
+                                        }
+
+                                        onHeightChanged: {
+                                            if (pendingViewRestore && height > 0)
+                                                Qt.callLater(() => applySavedViewState())
+                                        }
+
+                                        onContentYChanged: {
+                                            if (!restoringView && height > 0)
+                                                captureViewState()
+                                        }
 
                                         ScrollBar.vertical: ScrollBar {
                                             policy: ScrollBar.AsNeeded
@@ -1339,7 +1418,13 @@ ApplicationWindow {
                                             id: editorOverscrollTx
                                             y: editorScroller.overscroll / sheetViewport.sheetScale
                                         }
-                                        Component.onCompleted: contentItem.transform = [editorOverscrollTx]
+                                        Component.onCompleted: {
+                                            contentItem.transform = [editorOverscrollTx]
+                                            if (backend.savedTopBlock > 0 || backend.savedCursorBlock > 0
+                                                || backend.savedCursorPos > 0 || Math.abs(backend.savedTopOffset) > 0.5) {
+                                                Qt.callLater(() => blockList.applySavedViewState())
+                                            }
+                                        }
 
                                         // Generous space below the last line (Final Draft style) so
                                         // a newly started page can always scroll right to the top.
@@ -1362,7 +1447,7 @@ ApplicationWindow {
                                         }
 
                                         onContentHeightChanged: {
-                                            if (win.mode !== 0 || userScrolling || editorScroller.active || moving)
+                                            if (win.mode !== 0 || restoringView || userScrolling || editorScroller.active || moving)
                                                 return
                                             const activeRow = blockList.itemAtIndex(backend.activeBlock)
                                             if (activeRow && typeof activeRow.scrollCursorIntoView === "function")
@@ -1371,8 +1456,12 @@ ApplicationWindow {
 
                                         Connections {
                                             target: backend
+                                            function onViewStateRestoreRequested() {
+                                                if (win.mode === 0)
+                                                    Qt.callLater(() => blockList.applySavedViewState())
+                                            }
                                             function onFocusRequested() {
-                                                if (win.mode !== 0)
+                                                if (win.mode !== 0 || blockList.restoringView)
                                                     return
                                                 blockList.userScrolling = false
                                                 const reqId = backend.focusRequestId
@@ -1444,6 +1533,11 @@ ApplicationWindow {
                                                               && backend.focusRequestId > blockList.handledFocusId
                                             onAutoFocusClaimed: (reqId) => {
                                                 blockList.handledFocusId = reqId
+                                            }
+                                            onCursorMoved: (blockIdx, cursorPos) => {
+                                                blockList.lastTrackedCursorBlock = blockIdx
+                                                blockList.lastTrackedCursorPos = cursorPos
+                                                blockList.captureViewState()
                                             }
                                             onEnsureVisible: (editorItem, localY, localHeight, preferPageTop, rowItem) => {
                                                 blockList.ensureCursorVisible(editorItem, localY, localHeight, preferPageTop, rowItem)

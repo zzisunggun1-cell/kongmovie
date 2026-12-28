@@ -188,6 +188,13 @@ class Backend : public QObject {
     Q_PROPERTY(int focusRequestBlock READ focusRequestBlock NOTIFY focusRequested)
     Q_PROPERTY(int focusRequestCursor READ focusRequestCursor NOTIFY focusRequested)
 
+    // Saved per-file editor cursor & scroll position restored on launch / file open.
+    Q_PROPERTY(int viewRestoreId READ viewRestoreId NOTIFY viewStateRestoreRequested)
+    Q_PROPERTY(int savedCursorBlock READ savedCursorBlock NOTIFY viewStateRestoreRequested)
+    Q_PROPERTY(int savedCursorPos READ savedCursorPos NOTIFY viewStateRestoreRequested)
+    Q_PROPERTY(int savedTopBlock READ savedTopBlock NOTIFY viewStateRestoreRequested)
+    Q_PROPERTY(double savedTopOffset READ savedTopOffset NOTIFY viewStateRestoreRequested)
+
 public:
     explicit Backend(FilePicker *picker = nullptr, Screenplay::FormatStyle defaultFormat = Screenplay::FormatStyle::Hollywood,
                      QObject *parent = nullptr);
@@ -270,6 +277,11 @@ public:
     int focusRequestId() const { return m_focusRequestId; }
     int focusRequestBlock() const { return m_focusRequestBlock; }
     int focusRequestCursor() const { return m_focusRequestCursor; }
+    int viewRestoreId() const { return m_viewRestoreId; }
+    int savedCursorBlock() const { return m_savedCursorBlock; }
+    int savedCursorPos() const { return m_savedCursorPos; }
+    int savedTopBlock() const { return m_savedTopBlock; }
+    double savedTopOffset() const { return m_savedTopOffset; }
 
     const ScreenplayPrinter::PaginatedScript &paginated() const { return m_paginated; }
     const Screenplay::Document &document() const { return m_doc; }
@@ -307,6 +319,8 @@ public:
     Q_INVOKABLE void applySuggestion(int index, const QString &suggestion);
     Q_INVOKABLE void dismissSuggestions();
     Q_INVOKABLE void requestFocus(int blockIndex, int cursorPos = -1);
+    Q_INVOKABLE void updateEditorViewState(int cursorBlock, int cursorPos, int topBlock, double topOffset);
+    Q_INVOKABLE void flushEditorViewState();
     Q_INVOKABLE void prepareEditorDocument(QObject *quickTextDoc, int blockType = 1, int blockIndex = -1);
     Q_INVOKABLE void findNext();
     Q_INVOKABLE void findPrevious();
@@ -361,6 +375,7 @@ signals:
     void synopsisChanged();
     void statusChanged();
     void focusRequested();
+    void viewStateRestoreRequested();
 
 private:
     enum class StatusKind {
@@ -396,6 +411,8 @@ private:
     void syncSearchHighlight();
     void scheduleAutoSaveIfNeeded();
     void performAutoSave();
+    void loadEditorViewStateForFile(const QString &scriptPath);
+    void saveEditorViewStateNow() const;
     void pushUndoSnapshot(bool coalesce = false, int editingBlock = -1);
     void syncDocumentFromModel();
     void rebuildDerivedState();
@@ -452,6 +469,14 @@ private:
     int m_focusRequestId = 0;
     int m_focusRequestBlock = 0;
     int m_focusRequestCursor = -1;
+
+    int m_viewRestoreId = 0;
+    bool m_hasSavedViewState = false;
+    int m_savedCursorBlock = 0;
+    int m_savedCursorPos = 0;
+    int m_savedTopBlock = 0;
+    double m_savedTopOffset = 0.0;
+    QTimer m_viewStateSaveTimer;
 
     FilePicker *m_picker = nullptr;
     Screenplay::FormatStyle m_defaultFormat = Screenplay::FormatStyle::Hollywood;

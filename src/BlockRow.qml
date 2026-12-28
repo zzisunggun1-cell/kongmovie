@@ -36,6 +36,7 @@ Item {
     property bool suggestionsDismissed: false
     property bool syncingText: false
     property bool editorReady: false
+    property bool suppressAutoScroll: false
     property var spellMenuInfo: ({ misspelled: false, word: "", start: 0, length: 0, suggestions: [] })
 
     readonly property bool showPageBreak: startsPage && pageNumber >= 2
@@ -98,18 +99,25 @@ Item {
     signal moveFocusDown(int fromIndex)
     signal ensureVisible(Item editorItem, real localY, real localHeight, bool preferPageTop, Item rowItem)
     signal autoFocusClaimed(int focusRequestId)
+    signal cursorMoved(int blockIndex, int cursorPos)
 
-    function focusEditor(cursorPos) {
+    function focusEditor(cursorPos, skipScroll) {
+        if (skipScroll === true)
+            row.suppressAutoScroll = true
         editor.forceActiveFocus()
         if (cursorPos < 0 || cursorPos > editor.text.length)
             editor.cursorPosition = editor.text.length
         else
             editor.cursorPosition = cursorPos
-        row.scrollCursorIntoView(row.showPageBreak)
+        if (skipScroll === true) {
+            Qt.callLater(() => { row.suppressAutoScroll = false })
+        } else {
+            row.scrollCursorIntoView(row.showPageBreak)
+        }
     }
 
     function scrollCursorIntoView(preferPageTop) {
-        if (!editor.activeFocus)
+        if (!editor.activeFocus || row.suppressAutoScroll)
             return
         Qt.callLater(() => {
             if (!editor.activeFocus)
@@ -371,17 +379,24 @@ Item {
                 onActiveFocusChanged: {
                     if (activeFocus) {
                         backend.activeBlock = row.index
-                        row.scrollCursorIntoView()
+                        if (!row.suppressAutoScroll)
+                            row.scrollCursorIntoView()
+                        row.cursorMoved(row.index, editor.cursorPosition)
                     }
                 }
 
+                onCursorPositionChanged: {
+                    if (activeFocus && !row.syncingText && row.editorReady)
+                        row.cursorMoved(row.index, editor.cursorPosition)
+                }
+
                 onCursorRectangleChanged: {
-                    if (activeFocus)
+                    if (activeFocus && !row.suppressAutoScroll)
                         row.scrollCursorIntoView()
                 }
 
                 onImplicitHeightChanged: {
-                    if (activeFocus)
+                    if (activeFocus && !row.suppressAutoScroll)
                         row.scrollCursorIntoView()
                 }
 
