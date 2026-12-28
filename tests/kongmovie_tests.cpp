@@ -1323,6 +1323,95 @@ private slots:
         }
     }
 
+    void findReplaceAndAutoSaveWork() {
+        QTemporaryDir dir;
+        FakeFilePicker picker;
+        Backend backend(&picker, Screenplay::FormatStyle::Korean);
+        backend.updateBlockText(0, "S#1. 민지의 작업실 (밤)");
+        backend.addBlockAfter(0, static_cast<int>(Screenplay::BlockType::Action));
+        backend.updateBlockText(1, "민지가 창밖을 바라본다. Minji sighs.");
+        backend.addBlockAfter(1, static_cast<int>(Screenplay::BlockType::Character));
+        backend.updateBlockText(2, "민지");
+        backend.addBlockAfter(2, static_cast<int>(Screenplay::BlockType::Dialogue));
+        backend.updateBlockText(3, "오늘 안에 끝내야 해.");
+
+        // Search finds all occurrences across blocks and cycles forward/backward cleanly.
+        backend.setActiveBlock(0);
+        backend.setFindQuery("민지");
+        QCOMPARE(backend.findMatchCount(), 3);
+        QCOMPARE(backend.findCurrentIndex(), 0);
+        QCOMPARE(backend.findActiveBlock(), 0);
+        backend.findNext();
+        QCOMPARE(backend.findCurrentIndex(), 1);
+        QCOMPARE(backend.findActiveBlock(), 1);
+        backend.findNext();
+        QCOMPARE(backend.findCurrentIndex(), 2);
+        QCOMPARE(backend.findActiveBlock(), 2);
+        backend.findNext();
+        QCOMPARE(backend.findCurrentIndex(), 0); // wraps around
+        backend.findPrevious();
+        QCOMPARE(backend.findCurrentIndex(), 2);
+
+        // Case-sensitivity toggle works cleanly for Latin text.
+        backend.setFindQuery("minji");
+        QCOMPARE(backend.findMatchCount(), 1);
+        backend.setFindCaseSensitive(true);
+        QCOMPARE(backend.findMatchCount(), 0);
+        backend.setFindCaseSensitive(false);
+        QCOMPARE(backend.findMatchCount(), 1);
+
+        // Replace current advances past replacement without looping even if replacement contains query.
+        backend.setActiveBlock(0);
+        backend.setFindQuery("민지");
+        QCOMPARE(backend.findMatchCount(), 3);
+        QVERIFY(backend.replaceCurrent("강민지"));
+        QCOMPARE(backend.blockModel()->blocks()[0].text, QString("S#1. 강민지의 작업실 (밤)"));
+        QCOMPARE(backend.findActiveBlock(), 1);
+
+        // Replace all updates every remaining match in one undoable snapshot.
+        backend.setFindQuery("민지");
+        const int replaced = backend.replaceAll("서연");
+        QCOMPARE(replaced, 3);
+        QCOMPARE(backend.blockModel()->blocks()[0].text, QString("S#1. 강서연의 작업실 (밤)"));
+        QCOMPARE(backend.blockModel()->blocks()[1].text, QString("서연가 창밖을 바라본다. Minji sighs."));
+        QCOMPARE(backend.blockModel()->blocks()[2].text, QString("서연"));
+        backend.undo();
+        QCOMPARE(backend.blockModel()->blocks()[2].text, QString("민지"));
+        backend.clearFind();
+        QCOMPARE(backend.findMatchCount(), 0);
+
+        // Auto-save: never saves while untitled; automatically saves after debounce once filePath exists.
+        backend.setAutoSaveIntervalMs(40);
+        backend.setAutoSaveEnabled(true);
+        QVERIFY(backend.dirty());
+        QTest::qWait(80);
+        QVERIFY(backend.dirty()); // still untitled -> not auto-saved
+
+        const QString path = dir.filePath("autosave_script.fountain");
+        QVERIFY(backend.saveToFile(path));
+        QVERIFY(!backend.dirty());
+
+        backend.updateBlockText(3, "자동 저장 테스트 대사입니다.");
+        QVERIFY(backend.dirty());
+        QTRY_VERIFY(!backend.dirty());
+        QVERIFY(backend.statusMessage().contains("Auto-saved"));
+
+        QFile savedFile(path);
+        QVERIFY(savedFile.open(QIODevice::ReadOnly | QIODevice::Text));
+        QVERIFY(QString::fromUtf8(savedFile.readAll()).contains("자동 저장 테스트 대사입니다."));
+
+        // Disabling auto-save prevents automatic disk writes and persists in settings.
+        backend.setAutoSaveEnabled(false);
+        backend.updateBlockText(3, "자동 저장 꺼짐 상태 수정");
+        QVERIFY(backend.dirty());
+        QTest::qWait(90);
+        QVERIFY(backend.dirty());
+
+        // Restore default auto-save = true for subsequent tests.
+        backend.setAutoSaveEnabled(true);
+        QTRY_VERIFY(!backend.dirty());
+    }
+
     void fakePickerReportsErrorsAndLoadsFiles() {
         QTemporaryDir dir;
         const QString path = dir.filePath("sample.fountain");
@@ -1985,6 +2074,35 @@ private slots:
         QTRY_VERIFY(titleDialog->property("opened").toBool());
         QTest::keyClick(window, Qt::Key_Escape);
         QTRY_VERIFY(!titleDialog->property("visible").toBool());
+
+        // Open Find & Replace bar with Ctrl+H, search, replace all, dismiss with Escape,
+        // and verify Auto-save toggle in bottom bar works.
+        auto *findBar = item(window->contentItem(), "findBar");
+        auto *findInput = item(window->contentItem(), "findInput");
+        auto *replaceInput = item(window->contentItem(), "replaceInput");
+        auto *replaceAllBtn = item(window->contentItem(), "replaceAllBtn");
+        auto *autoSaveBtn = item(window->contentItem(), "autoSaveBtn");
+        QVERIFY(findBar && findInput && replaceInput && replaceAllBtn && autoSaveBtn);
+        QVERIFY(!findBar->isVisible());
+        QTest::keyClick(window, Qt::Key_H, Qt::ControlModifier);
+        QTRY_VERIFY(findBar->isVisible());
+        QTRY_VERIFY(findInput->property("activeFocus").toBool());
+        typeText("STUDIO");
+        QTRY_VERIFY(backend.findMatchCount() >= 1);
+        clickItem(replaceInput);
+        QTRY_VERIFY(replaceInput->property("activeFocus").toBool());
+        typeText("OFFICE");
+        clickItem(replaceAllBtn);
+        QTRY_VERIFY(backend.blockModel()->blocks()[0].text.contains("OFFICE"));
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!findBar->isVisible());
+        QCOMPARE(backend.findQuery(), QString());
+
+        const bool prevAutoSave = backend.autoSaveEnabled();
+        clickItem(autoSaveBtn);
+        QCOMPARE(backend.autoSaveEnabled(), !prevAutoSave);
+        clickItem(autoSaveBtn);
+        QCOMPARE(backend.autoSaveEnabled(), prevAutoSave);
 
         // Toggle Print Preview with Ctrl+P and check the painted item renders.
         QTest::keyClick(window, Qt::Key_P, Qt::ControlModifier);

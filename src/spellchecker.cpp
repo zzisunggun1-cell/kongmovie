@@ -782,11 +782,30 @@ void SpellChecker::saveUserWord(const QString &word) {
     }
 }
 
+void SpellChecker::setSearchHighlight(const QString &query, bool caseSensitive,
+                                      int activeBlock, int activeStart, int activeLength) {
+    if (m_searchQuery == query && m_searchCaseSensitive == caseSensitive
+        && m_searchActiveBlock == activeBlock && m_searchActiveStart == activeStart
+        && m_searchActiveLength == activeLength) {
+        return;
+    }
+    m_searchQuery = query;
+    m_searchCaseSensitive = caseSensitive;
+    m_searchActiveBlock = activeBlock;
+    m_searchActiveStart = activeStart;
+    m_searchActiveLength = activeLength;
+    emit searchHighlightChanged();
+}
+
 SpellHighlighter::SpellHighlighter(QTextDocument *document, SpellChecker *checker,
-                                   Screenplay::BlockType initialType)
-    : QSyntaxHighlighter(document), m_checker(checker), m_blockType(initialType) {
+                                   Screenplay::BlockType initialType, int blockIndex)
+    : QSyntaxHighlighter(document), m_checker(checker), m_blockType(initialType), m_blockIndex(blockIndex) {
     if (m_checker) {
         connect(m_checker, &SpellChecker::revisionChanged, this, [this] {
+            if (this->document())
+                rehighlight();
+        });
+        connect(m_checker, &SpellChecker::searchHighlightChanged, this, [this] {
             if (this->document())
                 rehighlight();
         });
@@ -797,25 +816,57 @@ void SpellHighlighter::setBlockType(Screenplay::BlockType type) {
     if (m_blockType == type)
         return;
     m_blockType = type;
-    if (m_checker && m_checker->enabled() && m_checker->available())
+    if (m_checker && ((m_checker->enabled() && m_checker->available()) || !m_checker->searchQuery().isEmpty()))
+        rehighlight();
+}
+
+void SpellHighlighter::setBlockIndex(int index) {
+    if (m_blockIndex == index)
+        return;
+    m_blockIndex = index;
+    if (m_checker && !m_checker->searchQuery().isEmpty() && document())
         rehighlight();
 }
 
 void SpellHighlighter::highlightBlock(const QString &text) {
-    if (!m_checker || !m_checker->enabled() || !m_checker->available())
-        return;
-    const auto misspellings = m_checker->findMisspellings(text, m_blockType);
-    if (misspellings.isEmpty())
+    if (!m_checker)
         return;
 
-    QTextCharFormat spellingFmt;
-    spellingFmt.setUnderlineStyle(QTextCharFormat::WaveUnderline);
-    spellingFmt.setUnderlineColor(QColor("#e53935"));
+    if (m_checker->enabled() && m_checker->available()) {
+        const auto misspellings = m_checker->findMisspellings(text, m_blockType);
+        if (!misspellings.isEmpty()) {
+            QTextCharFormat spellingFmt;
+            spellingFmt.setUnderlineStyle(QTextCharFormat::WaveUnderline);
+            spellingFmt.setUnderlineColor(QColor("#e53935"));
 
-    QTextCharFormat spacingFmt;
-    spacingFmt.setUnderlineStyle(QTextCharFormat::WaveUnderline);
-    spacingFmt.setUnderlineColor(QColor("#22a06b"));
+            QTextCharFormat spacingFmt;
+            spacingFmt.setUnderlineStyle(QTextCharFormat::WaveUnderline);
+            spacingFmt.setUnderlineColor(QColor("#22a06b"));
 
-    for (const auto &m : misspellings)
-        setFormat(m.start, m.length, m.isSpacing ? spacingFmt : spellingFmt);
+            for (const auto &m : misspellings)
+                setFormat(m.start, m.length, m.isSpacing ? spacingFmt : spellingFmt);
+        }
+    }
+
+    const QString query = m_checker->searchQuery();
+    if (!query.isEmpty() && !text.isEmpty()) {
+        const Qt::CaseSensitivity cs = m_checker->searchCaseSensitive() ? Qt::CaseSensitive : Qt::CaseInsensitive;
+        const int blockOffset = currentBlock().position();
+        const int activeBlock = m_checker->searchActiveBlock();
+        const int activeStart = m_checker->searchActiveStart();
+        const int qLen = query.size();
+
+        int pos = 0;
+        while ((pos = text.indexOf(query, pos, cs)) >= 0) {
+            const bool isActive = (m_blockIndex >= 0 && m_blockIndex == activeBlock
+                                   && (blockOffset + pos) == activeStart);
+            const QColor bg = isActive ? QColor(255, 160, 0, 150) : QColor(255, 214, 10, 80);
+            for (int k = 0; k < qLen; ++k) {
+                QTextCharFormat fmt = format(pos + k);
+                fmt.setBackground(bg);
+                setFormat(pos + k, 1, fmt);
+            }
+            pos += std::max(1, qLen);
+        }
+    }
 }

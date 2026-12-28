@@ -126,7 +126,12 @@ Item {
 
     onBlockTypeChanged: {
         if (editorReady)
-            backend.prepareEditorDocument(editor.textDocument, row.blockType)
+            backend.prepareEditorDocument(editor.textDocument, row.blockType, row.index)
+    }
+
+    onIndexChanged: {
+        if (editorReady)
+            backend.prepareEditorDocument(editor.textDocument, row.blockType, row.index)
     }
 
     onTextChanged: {
@@ -349,7 +354,7 @@ Item {
                 Component.onCompleted: {
                     row.syncingText = true
                     text = row.text
-                    backend.prepareEditorDocument(textDocument, row.blockType)
+                    backend.prepareEditorDocument(textDocument, row.blockType, row.index)
                     row.syncingText = false
                     row.editorReady = true
                     if (row.isActive && row.autoFocusPending && backend.focusRequestBlock === row.index) {

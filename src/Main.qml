@@ -28,8 +28,38 @@ ApplicationWindow {
     property int mode: 0 // 0 = Editor, 1 = Print Preview
     property int previewPage: 0
     property string pendingAction: ""
+    property bool findBarOpen: false
+    property bool replaceRowVisible: false
+    readonly property bool findHasFocus: findInput.activeFocus || replaceInput.activeFocus
 
     readonly property bool modalOpen: helpPopup.opened || titleDialog.opened || synopsisDialog.opened || unsavedDialog.opened || pageNumberPopup.opened || themeModePopup.opened || spellCheckPopup.opened
+
+    function openFindBar(showReplace) {
+        if (win.mode !== 0)
+            win.mode = 0
+        win.findBarOpen = true
+        if (showReplace)
+            win.replaceRowVisible = true
+        Qt.callLater(() => {
+            if (showReplace && findInput.text.length > 0) {
+                replaceInput.forceActiveFocus()
+                replaceInput.selectAll()
+            } else {
+                findInput.forceActiveFocus()
+                findInput.selectAll()
+            }
+        })
+    }
+
+    function closeFindBar() {
+        if (!win.findBarOpen)
+            return
+        const targetBlock = backend.findActiveBlock >= 0 ? backend.findActiveBlock : backend.activeBlock
+        const targetCursor = backend.findActiveStart >= 0 ? backend.findActiveStart : -1
+        win.findBarOpen = false
+        backend.clearFind()
+        Qt.callLater(() => backend.requestFocus(targetBlock, targetCursor))
+    }
 
     component PopupFrame: Rectangle {
         color: theme.background
@@ -146,12 +176,16 @@ ApplicationWindow {
         }
     }
 
-    // Clamp preview page when document shrinks.
+    // Clamp preview page when document shrinks, and scroll editor to active Find match.
     Connections {
         target: backend
         function onPreviewChanged() {
             if (win.previewPage >= backend.previewPageCount)
                 win.goToPreviewPage(Math.max(0, backend.previewPageCount - 1), true)
+        }
+        function onFindChanged() {
+            if (win.findBarOpen && backend.findActiveBlock >= 0 && win.mode === 0)
+                blockList.positionViewAtIndex(backend.findActiveBlock, ListView.Center)
         }
     }
 
@@ -179,15 +213,20 @@ ApplicationWindow {
     Shortcut { sequence: "Ctrl+M"; onActivated: backend.showCorkboard = !backend.showCorkboard }
     Shortcut { sequence: "Ctrl+I"; onActivated: synopsisDialog.opened ? synopsisDialog.close() : synopsisDialog.open() }
     Shortcut { sequence: "Ctrl+T"; onActivated: titleDialog.open() }
+    Shortcut { sequence: "Ctrl+F"; enabled: !win.modalOpen; onActivated: win.openFindBar(false) }
+    Shortcut { sequence: "Ctrl+H"; enabled: !win.modalOpen; onActivated: win.openFindBar(true) }
+    Shortcut { sequence: "F3"; enabled: win.findBarOpen && !win.modalOpen; onActivated: backend.findNext() }
+    Shortcut { sequence: "Shift+F3"; enabled: win.findBarOpen && !win.modalOpen; onActivated: backend.findPrevious() }
+    Shortcut { sequence: "Escape"; enabled: win.findBarOpen && !win.modalOpen; onActivated: win.closeFindBar() }
     Shortcut { sequences: ["Ctrl++", "Ctrl+="]; onActivated: backend.increaseFontSize() }
     Shortcut { sequence: "Ctrl+-"; onActivated: backend.decreaseFontSize() }
     Shortcut { sequence: "Ctrl+0"; onActivated: backend.resetFontSize() }
-    Shortcut { sequences: [StandardKey.Undo]; enabled: !win.modalOpen; onActivated: { backend.allSelected = false; backend.undo() } }
-    Shortcut { sequences: [StandardKey.Redo]; enabled: !win.modalOpen; onActivated: { backend.allSelected = false; backend.redo() } }
-    Shortcut { sequences: [StandardKey.SelectAll, "Meta+A"]; enabled: !win.modalOpen && !corkboardPane.hasNoteFocus; onActivated: backend.allSelected = true }
-    Shortcut { sequences: [StandardKey.Copy, "Meta+C"]; enabled: !win.modalOpen && !corkboardPane.hasNoteFocus && backend.allSelected; onActivated: backend.copyAllBody() }
-    Shortcut { sequences: [StandardKey.Cut, "Meta+X"]; enabled: !win.modalOpen && !corkboardPane.hasNoteFocus && backend.allSelected && win.mode === 0; onActivated: backend.cutAllBody() }
-    Shortcut { sequence: "Escape"; enabled: !win.modalOpen && !corkboardPane.hasNoteFocus && backend.allSelected; onActivated: backend.allSelected = false }
+    Shortcut { sequences: [StandardKey.Undo]; enabled: !win.modalOpen && !win.findHasFocus; onActivated: { backend.allSelected = false; backend.undo() } }
+    Shortcut { sequences: [StandardKey.Redo]; enabled: !win.modalOpen && !win.findHasFocus; onActivated: { backend.allSelected = false; backend.redo() } }
+    Shortcut { sequences: [StandardKey.SelectAll, "Meta+A"]; enabled: !win.modalOpen && !corkboardPane.hasNoteFocus && !win.findHasFocus; onActivated: backend.allSelected = true }
+    Shortcut { sequences: [StandardKey.Copy, "Meta+C"]; enabled: !win.modalOpen && !corkboardPane.hasNoteFocus && !win.findHasFocus && backend.allSelected; onActivated: backend.copyAllBody() }
+    Shortcut { sequences: [StandardKey.Cut, "Meta+X"]; enabled: !win.modalOpen && !corkboardPane.hasNoteFocus && !win.findHasFocus && backend.allSelected && win.mode === 0; onActivated: backend.cutAllBody() }
+    Shortcut { sequence: "Escape"; enabled: !win.modalOpen && !win.findBarOpen && !corkboardPane.hasNoteFocus && backend.allSelected; onActivated: backend.allSelected = false }
     Shortcut { sequence: "Ctrl+1"; enabled: !win.modalOpen; onActivated: backend.setBlockType(backend.activeBlock, 0) }
     Shortcut { sequence: "Ctrl+2"; enabled: !win.modalOpen; onActivated: backend.setBlockType(backend.activeBlock, 1) }
     Shortcut { sequence: "Ctrl+3"; enabled: !win.modalOpen; onActivated: backend.setBlockType(backend.activeBlock, 2) }
@@ -978,6 +1017,253 @@ ApplicationWindow {
                                 }
                             }
 
+                            // Docked Find & Replace bar (Ctrl+F / Ctrl+H)
+                            Rectangle {
+                                id: findBar
+                                objectName: "findBar"
+                                Layout.fillWidth: true
+                                Layout.preferredHeight: findBarCol.implicitHeight + 12
+                                visible: win.findBarOpen
+                                color: win.chromeColor
+
+                                ColumnLayout {
+                                    id: findBarCol
+                                    anchors.left: parent.left
+                                    anchors.right: parent.right
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    anchors.leftMargin: 12
+                                    anchors.rightMargin: 12
+                                    spacing: 6
+
+                                    // Row 1: Find input + match counter + case toggle + prev/next + close
+                                    RowLayout {
+                                        Layout.fillWidth: true
+                                        spacing: 6
+
+                                        ToolButton {
+                                            objectName: "toggleReplaceBtn"
+                                            implicitWidth: 24
+                                            implicitHeight: 26
+                                            padding: 0
+                                            focusPolicy: Qt.NoFocus
+                                            text: win.replaceRowVisible ? "▾" : "▸"
+                                            font.pixelSize: 12
+                                            onClicked: win.replaceRowVisible = !win.replaceRowVisible
+                                            ToolTip.visible: hovered
+                                            ToolTip.delay: 400
+                                            ToolTip.text: qsTr("Toggle replace")
+                                        }
+
+                                        Rectangle {
+                                            Layout.fillWidth: true
+                                            Layout.maximumWidth: 280
+                                            Layout.preferredHeight: 28
+                                            radius: Math.min(4, theme.radius)
+                                            color: win.paperColor
+                                            border.color: findInput.activeFocus ? theme.accent : win.dividerColor
+
+                                            TextInput {
+                                                id: findInput
+                                                objectName: "findInput"
+                                                anchors.fill: parent
+                                                anchors.leftMargin: 8
+                                                anchors.rightMargin: 8
+                                                verticalAlignment: TextInput.AlignVCenter
+                                                font.pixelSize: 12
+                                                color: theme.foreground
+                                                selectionColor: theme.accent
+                                                selectedTextColor: theme.accentForeground
+                                                selectByMouse: true
+                                                clip: true
+                                                onTextChanged: backend.findQuery = text
+                                                Keys.onReturnPressed: (event) => {
+                                                    if (event.modifiers & Qt.ShiftModifier)
+                                                        backend.findPrevious()
+                                                    else
+                                                        backend.findNext()
+                                                }
+                                                Keys.onEscapePressed: win.closeFindBar()
+
+                                                Label {
+                                                    anchors.fill: parent
+                                                    verticalAlignment: Text.AlignVCenter
+                                                    visible: findInput.text.length === 0 && !findInput.inputMethodComposing
+                                                    text: qsTr("Find...")
+                                                    font: findInput.font
+                                                    color: win.mutedColor
+                                                    elide: Text.ElideRight
+                                                }
+                                            }
+                                        }
+
+                                        Label {
+                                            objectName: "findCountLabel"
+                                            Layout.preferredWidth: 54
+                                            horizontalAlignment: Text.AlignHCenter
+                                            font.pixelSize: 11
+                                            color: backend.findQuery.length > 0 && backend.findMatchCount === 0
+                                                   ? (theme.colors.red || "#e53935")
+                                                   : win.mutedColor
+                                            text: backend.findQuery.length === 0
+                                                  ? ""
+                                                  : (backend.findMatchCount > 0
+                                                     ? (backend.findCurrentIndex + 1) + " / " + backend.findMatchCount
+                                                     : "0 / 0")
+                                        }
+
+                                        ToolButton {
+                                            id: caseBtn
+                                            objectName: "findCaseBtn"
+                                            implicitWidth: 28
+                                            implicitHeight: 26
+                                            padding: 0
+                                            focusPolicy: Qt.NoFocus
+                                            text: "Aa"
+                                            font.pixelSize: 11
+                                            font.bold: backend.findCaseSensitive
+                                            onClicked: backend.findCaseSensitive = !backend.findCaseSensitive
+                                            background: Rectangle {
+                                                radius: Math.min(3, theme.radius)
+                                                color: backend.findCaseSensitive
+                                                       ? Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b, 0.22)
+                                                       : (caseBtn.hovered
+                                                          ? Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.08)
+                                                          : "transparent")
+                                                border.color: backend.findCaseSensitive ? theme.accent : "transparent"
+                                            }
+                                            ToolTip.visible: hovered
+                                            ToolTip.delay: 400
+                                            ToolTip.text: qsTr("Match case")
+                                        }
+
+                                        ToolButton {
+                                            objectName: "findPrevBtn"
+                                            implicitWidth: 26
+                                            implicitHeight: 26
+                                            padding: 0
+                                            focusPolicy: Qt.NoFocus
+                                            enabled: backend.findMatchCount > 0
+                                            text: "↑"
+                                            font.pixelSize: 13
+                                            onClicked: backend.findPrevious()
+                                            ToolTip.visible: hovered
+                                            ToolTip.delay: 400
+                                            ToolTip.text: qsTr("Previous match (Shift+Enter)")
+                                        }
+
+                                        ToolButton {
+                                            objectName: "findNextBtn"
+                                            implicitWidth: 26
+                                            implicitHeight: 26
+                                            padding: 0
+                                            focusPolicy: Qt.NoFocus
+                                            enabled: backend.findMatchCount > 0
+                                            text: "↓"
+                                            font.pixelSize: 13
+                                            onClicked: backend.findNext()
+                                            ToolTip.visible: hovered
+                                            ToolTip.delay: 400
+                                            ToolTip.text: qsTr("Next match (Enter)")
+                                        }
+
+                                        Item { Layout.fillWidth: true }
+
+                                        ToolButton {
+                                            objectName: "closeFindBtn"
+                                            implicitWidth: 26
+                                            implicitHeight: 26
+                                            padding: 0
+                                            focusPolicy: Qt.NoFocus
+                                            text: "×"
+                                            font.pixelSize: 15
+                                            onClicked: win.closeFindBar()
+                                            ToolTip.visible: hovered
+                                            ToolTip.delay: 400
+                                            ToolTip.text: qsTr("Close (Esc)")
+                                        }
+                                    }
+
+                                    // Row 2: Replace input + Replace / Replace All
+                                    RowLayout {
+                                        Layout.fillWidth: true
+                                        visible: win.replaceRowVisible
+                                        spacing: 6
+
+                                        Item { Layout.preferredWidth: 24 }
+
+                                        Rectangle {
+                                            Layout.fillWidth: true
+                                            Layout.maximumWidth: 280
+                                            Layout.preferredHeight: 28
+                                            radius: Math.min(4, theme.radius)
+                                            color: win.paperColor
+                                            border.color: replaceInput.activeFocus ? theme.accent : win.dividerColor
+
+                                            TextInput {
+                                                id: replaceInput
+                                                objectName: "replaceInput"
+                                                anchors.fill: parent
+                                                anchors.leftMargin: 8
+                                                anchors.rightMargin: 8
+                                                verticalAlignment: TextInput.AlignVCenter
+                                                font.pixelSize: 12
+                                                color: theme.foreground
+                                                selectionColor: theme.accent
+                                                selectedTextColor: theme.accentForeground
+                                                selectByMouse: true
+                                                clip: true
+                                                Keys.onReturnPressed: backend.replaceCurrent(replaceInput.text)
+                                                Keys.onEscapePressed: win.closeFindBar()
+
+                                                Label {
+                                                    anchors.fill: parent
+                                                    verticalAlignment: Text.AlignVCenter
+                                                    visible: replaceInput.text.length === 0 && !replaceInput.inputMethodComposing
+                                                    text: qsTr("Replace with...")
+                                                    font: replaceInput.font
+                                                    color: win.mutedColor
+                                                    elide: Text.ElideRight
+                                                }
+                                            }
+                                        }
+
+                                        ToolButton {
+                                            objectName: "replaceOneBtn"
+                                            implicitHeight: 26
+                                            leftPadding: 10
+                                            rightPadding: 10
+                                            focusPolicy: Qt.NoFocus
+                                            enabled: backend.findMatchCount > 0
+                                            text: qsTr("Replace")
+                                            font.pixelSize: 11
+                                            onClicked: backend.replaceCurrent(replaceInput.text)
+                                        }
+
+                                        ToolButton {
+                                            objectName: "replaceAllBtn"
+                                            implicitHeight: 26
+                                            leftPadding: 10
+                                            rightPadding: 10
+                                            focusPolicy: Qt.NoFocus
+                                            enabled: backend.findMatchCount > 0
+                                            text: qsTr("Replace all")
+                                            font.pixelSize: 11
+                                            onClicked: backend.replaceAll(replaceInput.text)
+                                        }
+
+                                        Item { Layout.fillWidth: true }
+                                    }
+                                }
+
+                                Rectangle {
+                                    anchors.left: parent.left
+                                    anchors.right: parent.right
+                                    anchors.bottom: parent.bottom
+                                    height: 1
+                                    color: win.dividerColor
+                                }
+                            }
+
                             // Centered paper writing sheet (exact point-ratio match to Preview & PDF)
                             Item {
                                 id: sheetViewport
@@ -1463,6 +1749,51 @@ ApplicationWindow {
                         Layout.maximumWidth: 320
                     }
 
+                    // Auto-save toggle indicator (left of Spellcheck)
+                    Rectangle {
+                        id: autoSaveBtn
+                        objectName: "autoSaveBtn"
+                        Layout.preferredHeight: 20
+                        Layout.preferredWidth: autoSaveRow.implicitWidth + 12
+                        radius: Math.min(3, theme.radius)
+                        color: autoSaveMouse.containsMouse
+                               ? Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.08)
+                               : "transparent"
+
+                        RowLayout {
+                            id: autoSaveRow
+                            anchors.centerIn: parent
+                            spacing: 5
+
+                            Rectangle {
+                                Layout.preferredWidth: 6
+                                Layout.preferredHeight: 6
+                                radius: 3
+                                color: backend.autoSaveEnabled ? (theme.colors.green || "#22a06b") : "transparent"
+                                border.color: backend.autoSaveEnabled ? "transparent" : win.mutedColor
+                                border.width: backend.autoSaveEnabled ? 0 : 1
+                            }
+
+                            Label {
+                                text: qsTr("Auto-save")
+                                font.pixelSize: 11
+                                color: backend.autoSaveEnabled ? theme.foreground : win.mutedColor
+                            }
+                        }
+
+                        MouseArea {
+                            id: autoSaveMouse
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: backend.autoSaveEnabled = !backend.autoSaveEnabled
+                        }
+
+                        ToolTip.visible: autoSaveMouse.containsMouse
+                        ToolTip.delay: 400
+                        ToolTip.text: qsTr("Auto-save changes to saved file")
+                    }
+
                     // Spellcheck toggle & auto-fix button (to the left of the font size control)
                     Rectangle {
                         id: spellCheckBtn
@@ -1675,6 +2006,8 @@ ApplicationWindow {
                     { keys: "Ctrl+T", action: qsTr("Edit title page") },
                     { keys: "Ctrl+N / O / S", action: qsTr("New / Open / Save Fountain file") },
                     { keys: "Ctrl+Shift+S", action: qsTr("Save as a new file") },
+                    { keys: "Ctrl+F", action: qsTr("Find") },
+                    { keys: "Ctrl+H", action: qsTr("Find and replace") },
                     { keys: "Ctrl+E", action: qsTr("Export PDF") },
                     { keys: "Ctrl+Shift+E", action: qsTr("Export HWPX") },
                     { keys: "Ctrl+A", action: qsTr("Select entire screenplay") },

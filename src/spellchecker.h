@@ -61,9 +61,18 @@ public:
     void ignoreWord(const QString &word);
     void clearIgnoredWords();
 
+    void setSearchHighlight(const QString &query, bool caseSensitive,
+                            int activeBlock, int activeStart, int activeLength);
+    QString searchQuery() const { return m_searchQuery; }
+    bool searchCaseSensitive() const { return m_searchCaseSensitive; }
+    int searchActiveBlock() const { return m_searchActiveBlock; }
+    int searchActiveStart() const { return m_searchActiveStart; }
+    int searchActiveLength() const { return m_searchActiveLength; }
+
 signals:
     void enabledChanged();
     void revisionChanged();
+    void searchHighlightChanged();
 
 private:
     struct KiwiApi {
@@ -108,19 +117,27 @@ private:
     QSet<QString> m_characterNames;
     mutable QHash<QString, bool> m_cache;
     mutable QHash<QString, QHash<int, QString>> m_spacingCache;
+
+    QString m_searchQuery;
+    bool m_searchCaseSensitive = false;
+    int m_searchActiveBlock = -1;
+    int m_searchActiveStart = -1;
+    int m_searchActiveLength = 0;
 };
 
-// Highlights spelling errors (red wave) and Korean spacing errors (green wave)
-// inside a BlockRow's TextEdit without modifying the QTextDocument text.
+// Highlights spelling errors (red wave), Korean spacing errors (green wave),
+// and Find/Replace search matches inside a BlockRow's TextEdit.
 class SpellHighlighter : public QSyntaxHighlighter {
     Q_OBJECT
 
 public:
     SpellHighlighter(QTextDocument *document, SpellChecker *checker,
-                     Screenplay::BlockType initialType = Screenplay::BlockType::Action);
+                     Screenplay::BlockType initialType = Screenplay::BlockType::Action,
+                     int blockIndex = -1);
 
     void setBlockType(Screenplay::BlockType type);
     Screenplay::BlockType blockType() const { return m_blockType; }
+    void setBlockIndex(int index);
 
 protected:
     void highlightBlock(const QString &text) override;
@@ -128,4 +145,5 @@ protected:
 private:
     SpellChecker *m_checker = nullptr;
     Screenplay::BlockType m_blockType = Screenplay::BlockType::Action;
+    int m_blockIndex = -1;
 };

@@ -157,6 +157,18 @@ class Backend : public QObject {
     // Whole-document selection state (Ctrl+A / Super+A on Omarchy)
     Q_PROPERTY(bool allSelected READ allSelected WRITE setAllSelected NOTIFY allSelectedChanged)
 
+    // Auto-save preference (persisted in QSettings)
+    Q_PROPERTY(bool autoSaveEnabled READ autoSaveEnabled WRITE setAutoSaveEnabled NOTIFY autoSaveChanged)
+
+    // Find & Replace state across all screenplay blocks
+    Q_PROPERTY(QString findQuery READ findQuery WRITE setFindQuery NOTIFY findChanged)
+    Q_PROPERTY(bool findCaseSensitive READ findCaseSensitive WRITE setFindCaseSensitive NOTIFY findChanged)
+    Q_PROPERTY(int findMatchCount READ findMatchCount NOTIFY findChanged)
+    Q_PROPERTY(int findCurrentIndex READ findCurrentIndex NOTIFY findChanged)
+    Q_PROPERTY(int findActiveBlock READ findActiveBlock NOTIFY findChanged)
+    Q_PROPERTY(int findActiveStart READ findActiveStart NOTIFY findChanged)
+    Q_PROPERTY(int findActiveLength READ findActiveLength NOTIFY findChanged)
+
     // Persisted workspace layout state
     Q_PROPERTY(bool showNavigator READ showNavigator WRITE setShowNavigator NOTIFY workspaceLayoutChanged)
     Q_PROPERTY(bool showCorkboard READ showCorkboard WRITE setShowCorkboard NOTIFY workspaceLayoutChanged)
@@ -229,6 +241,18 @@ public:
     int spellingErrorCount() const { return m_spellingErrorCount; }
     bool allSelected() const { return m_allSelected; }
     void setAllSelected(bool selected);
+    bool autoSaveEnabled() const { return m_autoSaveEnabled; }
+    void setAutoSaveEnabled(bool enabled);
+    void setAutoSaveIntervalMs(int ms);
+    QString findQuery() const { return m_findQuery; }
+    void setFindQuery(const QString &query);
+    bool findCaseSensitive() const { return m_findCaseSensitive; }
+    void setFindCaseSensitive(bool cs);
+    int findMatchCount() const { return m_findMatches.size(); }
+    int findCurrentIndex() const { return m_findCurrentIndex; }
+    int findActiveBlock() const;
+    int findActiveStart() const;
+    int findActiveLength() const;
     bool showNavigator() const { return m_showNavigator; }
     void setShowNavigator(bool show);
     bool showCorkboard() const { return m_showCorkboard; }
@@ -253,7 +277,7 @@ public:
     // File operations
     Q_INVOKABLE void newDocument();
     Q_INVOKABLE bool loadFromFile(const QString &path);
-    Q_INVOKABLE bool saveToFile(const QString &path);
+    Q_INVOKABLE bool saveToFile(const QString &path, bool isAutoSave = false);
     Q_INVOKABLE bool exportPdfToFile(const QString &path);
     Q_INVOKABLE bool exportHwpxToFile(const QString &path);
     Q_INVOKABLE void openWithDialog();
@@ -283,7 +307,12 @@ public:
     Q_INVOKABLE void applySuggestion(int index, const QString &suggestion);
     Q_INVOKABLE void dismissSuggestions();
     Q_INVOKABLE void requestFocus(int blockIndex, int cursorPos = -1);
-    Q_INVOKABLE void prepareEditorDocument(QObject *quickTextDoc, int blockType = 1);
+    Q_INVOKABLE void prepareEditorDocument(QObject *quickTextDoc, int blockType = 1, int blockIndex = -1);
+    Q_INVOKABLE void findNext();
+    Q_INVOKABLE void findPrevious();
+    Q_INVOKABLE bool replaceCurrent(const QString &replacement);
+    Q_INVOKABLE int replaceAll(const QString &replacement);
+    Q_INVOKABLE void clearFind();
     Q_INVOKABLE QVariantMap spellInfoAt(int blockIndex, int cursorPos) const;
     Q_INVOKABLE void replaceSpellWord(int blockIndex, int start, int length, const QString &replacement);
     Q_INVOKABLE void addWordToDictionary(const QString &word);
@@ -325,6 +354,8 @@ signals:
     void suggestionsChanged();
     void spellCheckChanged();
     void allSelectedChanged();
+    void autoSaveChanged();
+    void findChanged();
     void workspaceLayoutChanged();
     void notesChanged();
     void synopsisChanged();
@@ -335,6 +366,7 @@ private:
     enum class StatusKind {
         None,
         Saved,
+        AutoSaved,
         Opened,
         ExportedPdf,
         ExportedHwpx,
@@ -349,10 +381,21 @@ private:
         SpellNothingToFix,
         CopiedAll,
         CutAll,
+        ReplacedAll,
+    };
+
+    struct FindMatch {
+        int blockIndex = -1;
+        int start = 0;
+        int length = 0;
     };
 
     void setStatus(StatusKind kind, const QString &arg = {}, bool isError = false, int count = 0);
     void recomputeSpellingErrors();
+    void recomputeFindMatches(bool preferCurrentPosition = true);
+    void syncSearchHighlight();
+    void scheduleAutoSaveIfNeeded();
+    void performAutoSave();
     void pushUndoSnapshot(bool coalesce = false, int editingBlock = -1);
     void syncDocumentFromModel();
     void rebuildDerivedState();
@@ -393,6 +436,12 @@ private:
     SpellChecker m_spellChecker;
     int m_spellingErrorCount = 0;
     bool m_allSelected = false;
+    bool m_autoSaveEnabled = true;
+    QTimer m_autoSaveTimer;
+    QString m_findQuery;
+    bool m_findCaseSensitive = false;
+    QVector<FindMatch> m_findMatches;
+    int m_findCurrentIndex = -1;
     bool m_showNavigator = true;
     bool m_showCorkboard = false;
     int m_corkboardWidth = 0;

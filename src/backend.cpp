@@ -527,7 +527,12 @@ Backend::Backend(FilePicker *picker, Screenplay::FormatStyle defaultFormat, QObj
         m_showNavigator = settings.value("showNavigator", true).toBool();
         m_showCorkboard = settings.value("showCorkboard", false).toBool();
         m_corkboardWidth = std::max(0, settings.value("corkboardWidth", 0).toInt());
+        m_autoSaveEnabled = settings.value("autoSaveEnabled", true).toBool();
     }
+
+    m_autoSaveTimer.setSingleShot(true);
+    m_autoSaveTimer.setInterval(10000);
+    connect(&m_autoSaveTimer, &QTimer::timeout, this, &Backend::performAutoSave);
 
     m_statusClearTimer.setSingleShot(true);
     m_statusClearTimer.setInterval(4500);
@@ -693,18 +698,283 @@ QVariantList Backend::blockBoxes() const {
     return list;
 }
 
-void Backend::prepareEditorDocument(QObject *quickTextDoc, int blockType) {
+void Backend::prepareEditorDocument(QObject *quickTextDoc, int blockType, int blockIndex) {
     if (auto *qtd = qobject_cast<QQuickTextDocument *>(quickTextDoc)) {
         if (auto *doc = qtd->textDocument()) {
             doc->setDocumentMargin(0.0);
             const auto type = static_cast<Screenplay::BlockType>(Screenplay::clampType(blockType));
             auto *highlighter = doc->findChild<SpellHighlighter *>(QString(), Qt::FindDirectChildrenOnly);
             if (!highlighter)
-                new SpellHighlighter(doc, &m_spellChecker, type);
-            else
+                new SpellHighlighter(doc, &m_spellChecker, type, blockIndex);
+            else {
+                highlighter->setBlockIndex(blockIndex);
                 highlighter->setBlockType(type);
+            }
         }
     }
+}
+
+void Backend::setAutoSaveEnabled(bool enabled) {
+    if (m_autoSaveEnabled == enabled)
+        return;
+    m_autoSaveEnabled = enabled;
+    if (qEnvironmentVariableIsEmpty("OMARCHY_LOOK_SCREENSHOT")) {
+        QSettings settings("kongmovie", "kongmovie");
+        settings.setValue("autoSaveEnabled", m_autoSaveEnabled);
+        settings.sync();
+    }
+    if (m_autoSaveEnabled)
+        scheduleAutoSaveIfNeeded();
+    else
+        m_autoSaveTimer.stop();
+    emit autoSaveChanged();
+}
+
+void Backend::setAutoSaveIntervalMs(int ms) {
+    m_autoSaveTimer.setInterval(std::max(10, ms));
+    if (m_autoSaveTimer.isActive())
+        m_autoSaveTimer.start();
+}
+
+void Backend::scheduleAutoSaveIfNeeded() {
+    if (!m_autoSaveEnabled || !m_dirty || m_filePath.isEmpty()
+        || !qEnvironmentVariableIsEmpty("OMARCHY_LOOK_SCREENSHOT")) {
+        m_autoSaveTimer.stop();
+        return;
+    }
+    m_autoSaveTimer.start();
+}
+
+void Backend::performAutoSave() {
+    if (!m_autoSaveEnabled || !m_dirty || m_filePath.isEmpty()
+        || !qEnvironmentVariableIsEmpty("OMARCHY_LOOK_SCREENSHOT")) {
+        return;
+    }
+    saveToFile(m_filePath, true);
+}
+
+int Backend::findActiveBlock() const {
+    if (m_findCurrentIndex < 0 || m_findCurrentIndex >= m_findMatches.size())
+        return -1;
+    return m_findMatches[m_findCurrentIndex].blockIndex;
+}
+
+int Backend::findActiveStart() const {
+    if (m_findCurrentIndex < 0 || m_findCurrentIndex >= m_findMatches.size())
+        return -1;
+    return m_findMatches[m_findCurrentIndex].start;
+}
+
+int Backend::findActiveLength() const {
+    if (m_findCurrentIndex < 0 || m_findCurrentIndex >= m_findMatches.size())
+        return 0;
+    return m_findMatches[m_findCurrentIndex].length;
+}
+
+void Backend::setFindQuery(const QString &query) {
+    if (m_findQuery == query)
+        return;
+    m_findQuery = query;
+    recomputeFindMatches(false);
+}
+
+void Backend::setFindCaseSensitive(bool cs) {
+    if (m_findCaseSensitive == cs)
+        return;
+    m_findCaseSensitive = cs;
+    recomputeFindMatches(true);
+}
+
+void Backend::recomputeFindMatches(bool preferCurrentPosition) {
+    const int prevBlock = findActiveBlock();
+    const int prevStart = findActiveStart();
+    m_findMatches.clear();
+
+    if (!m_findQuery.isEmpty()) {
+        const Qt::CaseSensitivity cs = m_findCaseSensitive ? Qt::CaseSensitive : Qt::CaseInsensitive;
+        const auto &blocks = m_model.blocks();
+        for (int bi = 0; bi < blocks.size(); ++bi) {
+            const QString &text = blocks[bi].text;
+            int pos = 0;
+            while ((pos = text.indexOf(m_findQuery, pos, cs)) >= 0) {
+                m_findMatches.push_back({bi, pos, static_cast<int>(m_findQuery.size())});
+                pos += std::max(1, static_cast<int>(m_findQuery.size()));
+            }
+        }
+    }
+
+    if (m_findMatches.isEmpty()) {
+        m_findCurrentIndex = -1;
+    } else if (preferCurrentPosition && prevBlock >= 0) {
+        int chosen = 0;
+        for (int i = 0; i < m_findMatches.size(); ++i) {
+            const auto &m = m_findMatches[i];
+            if (m.blockIndex > prevBlock || (m.blockIndex == prevBlock && m.start >= prevStart)) {
+                chosen = i;
+                break;
+            }
+        }
+        m_findCurrentIndex = chosen;
+    } else {
+        // Pick first match at or after the active block for natural forward search.
+        int chosen = 0;
+        for (int i = 0; i < m_findMatches.size(); ++i) {
+            if (m_findMatches[i].blockIndex >= m_activeBlock) {
+                chosen = i;
+                break;
+            }
+        }
+        m_findCurrentIndex = chosen;
+    }
+
+    if (m_findCurrentIndex >= 0) {
+        const int matchBlock = m_findMatches[m_findCurrentIndex].blockIndex;
+        if (matchBlock != m_activeBlock) {
+            m_activeBlock = matchBlock;
+            emit activeBlockChanged();
+        }
+    }
+    syncSearchHighlight();
+    emit findChanged();
+}
+
+void Backend::syncSearchHighlight() {
+    m_spellChecker.setSearchHighlight(m_findQuery, m_findCaseSensitive,
+                                      findActiveBlock(), findActiveStart(), findActiveLength());
+}
+
+void Backend::findNext() {
+    if (m_findMatches.isEmpty()) {
+        if (!m_findQuery.isEmpty())
+            recomputeFindMatches(false);
+        return;
+    }
+    m_findCurrentIndex = (m_findCurrentIndex + 1) % m_findMatches.size();
+    const int matchBlock = m_findMatches[m_findCurrentIndex].blockIndex;
+    if (matchBlock != m_activeBlock) {
+        m_activeBlock = matchBlock;
+        emit activeBlockChanged();
+    }
+    syncSearchHighlight();
+    emit findChanged();
+}
+
+void Backend::findPrevious() {
+    if (m_findMatches.isEmpty()) {
+        if (!m_findQuery.isEmpty())
+            recomputeFindMatches(false);
+        return;
+    }
+    m_findCurrentIndex = (m_findCurrentIndex - 1 + m_findMatches.size()) % m_findMatches.size();
+    const int matchBlock = m_findMatches[m_findCurrentIndex].blockIndex;
+    if (matchBlock != m_activeBlock) {
+        m_activeBlock = matchBlock;
+        emit activeBlockChanged();
+    }
+    syncSearchHighlight();
+    emit findChanged();
+}
+
+bool Backend::replaceCurrent(const QString &replacement) {
+    if (m_findQuery.isEmpty() || m_findCurrentIndex < 0 || m_findCurrentIndex >= m_findMatches.size())
+        return false;
+    const FindMatch match = m_findMatches[m_findCurrentIndex];
+    const auto &blocks = m_model.blocks();
+    if (match.blockIndex < 0 || match.blockIndex >= blocks.size())
+        return false;
+
+    QString updated = blocks[match.blockIndex].text;
+    if (match.start < 0 || match.start + match.length > updated.size())
+        return false;
+    updated.replace(match.start, match.length, replacement);
+
+    pushUndoSnapshot(false);
+    m_model.setBlockText(match.blockIndex, updated);
+    syncDocumentFromModel();
+    rebuildDerivedState();
+    updateDirty();
+
+    // Advance cleanly past the replaced span so replacing "A" with "AA" never loops on itself.
+    const int resumeStart = match.start + replacement.size();
+    int nextIdx = -1;
+    for (int i = 0; i < m_findMatches.size(); ++i) {
+        const auto &m = m_findMatches[i];
+        if (m.blockIndex > match.blockIndex || (m.blockIndex == match.blockIndex && m.start >= resumeStart)) {
+            nextIdx = i;
+            break;
+        }
+    }
+    if (!m_findMatches.isEmpty()) {
+        m_findCurrentIndex = (nextIdx >= 0) ? nextIdx : 0;
+        const int matchBlock = m_findMatches[m_findCurrentIndex].blockIndex;
+        if (matchBlock != m_activeBlock) {
+            m_activeBlock = matchBlock;
+            emit activeBlockChanged();
+        }
+        syncSearchHighlight();
+        emit findChanged();
+    }
+    return true;
+}
+
+int Backend::replaceAll(const QString &replacement) {
+    if (m_findQuery.isEmpty())
+        return 0;
+    if (m_findMatches.isEmpty())
+        recomputeFindMatches(false);
+    if (m_findMatches.isEmpty())
+        return 0;
+
+    const Qt::CaseSensitivity cs = m_findCaseSensitive ? Qt::CaseSensitive : Qt::CaseInsensitive;
+    const auto blocks = m_model.blocks();
+    struct Patch {
+        int index;
+        QString text;
+    };
+    QVector<Patch> patches;
+    int totalReplaced = 0;
+
+    for (int bi = 0; bi < blocks.size(); ++bi) {
+        const QString &orig = blocks[bi].text;
+        QString out;
+        int pos = 0;
+        int last = 0;
+        int count = 0;
+        while ((pos = orig.indexOf(m_findQuery, pos, cs)) >= 0) {
+            out += orig.mid(last, pos - last);
+            out += replacement;
+            pos += std::max(1, static_cast<int>(m_findQuery.size()));
+            last = pos;
+            ++count;
+        }
+        if (count > 0) {
+            out += orig.mid(last);
+            patches.push_back({bi, out});
+            totalReplaced += count;
+        }
+    }
+
+    if (totalReplaced == 0)
+        return 0;
+
+    pushUndoSnapshot(false);
+    for (const auto &p : patches)
+        m_model.setBlockText(p.index, p.text);
+    syncDocumentFromModel();
+    rebuildDerivedState();
+    updateDirty();
+    setStatus(StatusKind::ReplacedAll, {}, false, totalReplaced);
+    return totalReplaced;
+}
+
+void Backend::clearFind() {
+    if (m_findQuery.isEmpty() && m_findMatches.isEmpty() && m_findCurrentIndex < 0)
+        return;
+    m_findQuery.clear();
+    m_findMatches.clear();
+    m_findCurrentIndex = -1;
+    syncSearchHighlight();
+    emit findChanged();
 }
 
 void Backend::startSpellChecker() {
@@ -1175,6 +1445,8 @@ QString Backend::statusMessage() const {
         return {};
     case StatusKind::Saved:
         return tr("Saved %1").arg(m_statusArg);
+    case StatusKind::AutoSaved:
+        return tr("Auto-saved %1").arg(m_statusArg);
     case StatusKind::Opened:
         return tr("Opened %1").arg(m_statusArg);
     case StatusKind::ExportedPdf:
@@ -1203,6 +1475,8 @@ QString Backend::statusMessage() const {
         return tr("Copied entire screenplay");
     case StatusKind::CutAll:
         return tr("Cut entire screenplay");
+    case StatusKind::ReplacedAll:
+        return tr("Replaced %Ln occurrences", "", m_statusCount);
     }
     return {};
 }
@@ -1287,9 +1561,10 @@ bool Backend::loadFromFile(const QString &path) {
     return true;
 }
 
-bool Backend::saveToFile(const QString &path) {
+bool Backend::saveToFile(const QString &path, bool isAutoSave) {
     if (path.isEmpty())
         return false;
+    m_autoSaveTimer.stop();
     syncDocumentFromModel();
     const QString content = Screenplay::toFountain(m_doc);
 
@@ -1315,7 +1590,7 @@ bool Backend::saveToFile(const QString &path) {
     m_savedFountain = content;
     emit fileChanged();
     updateDirty();
-    setStatus(StatusKind::Saved, QFileInfo(path).fileName());
+    setStatus(isAutoSave ? StatusKind::AutoSaved : StatusKind::Saved, QFileInfo(path).fileName());
     return true;
 }
 
@@ -1807,6 +2082,8 @@ void Backend::rebuildDerivedState() {
     }
     m_spellChecker.setCharacterNames(characterNames);
     recomputeSpellingErrors();
+    if (!m_findQuery.isEmpty())
+        recomputeFindMatches(true);
 
     m_scenes = sceneList;
     emit scenesChanged();
@@ -1817,10 +2094,14 @@ void Backend::rebuildDerivedState() {
 void Backend::updateDirty() {
     syncDocumentFromModel();
     const bool nowDirty = (Screenplay::toFountain(m_doc) != m_savedFountain);
-    if (nowDirty == m_dirty)
-        return;
-    m_dirty = nowDirty;
-    emit dirtyChanged();
+    if (nowDirty != m_dirty) {
+        m_dirty = nowDirty;
+        emit dirtyChanged();
+    }
+    if (m_dirty)
+        scheduleAutoSaveIfNeeded();
+    else
+        m_autoSaveTimer.stop();
 }
 
 void Backend::updateSuggestions(int index) {
