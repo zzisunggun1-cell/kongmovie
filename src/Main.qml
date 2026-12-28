@@ -696,6 +696,8 @@ ApplicationWindow {
                         }
                     }
                     ToolButton {
+                        leftPadding: 8
+                        rightPadding: 8
                         focusPolicy: Qt.NoFocus
                         text: qsTr("Open")
                         font.pixelSize: 12
@@ -705,6 +707,9 @@ ApplicationWindow {
                         ToolTip.text: qsTr("Open screenplay (Ctrl+O)")
                     }
                     ToolButton {
+                        objectName: "saveBtn"
+                        leftPadding: 8
+                        rightPadding: 8
                         focusPolicy: Qt.NoFocus
                         text: qsTr("Save")
                         font.pixelSize: 12
@@ -712,6 +717,18 @@ ApplicationWindow {
                         ToolTip.visible: hovered
                         ToolTip.delay: 400
                         ToolTip.text: qsTr("Save Fountain file (Ctrl+S)")
+                    }
+                    ToolButton {
+                        objectName: "saveAsBtn"
+                        leftPadding: 8
+                        rightPadding: 8
+                        focusPolicy: Qt.NoFocus
+                        text: qsTr("Save As")
+                        font.pixelSize: 12
+                        onClicked: backend.saveAsWithDialog()
+                        ToolTip.visible: hovered
+                        ToolTip.delay: 400
+                        ToolTip.text: qsTr("Save as a new file (Ctrl+Shift+S)")
                     }
                     Button {
                         id: pdfBtn
@@ -1619,6 +1636,7 @@ ApplicationWindow {
                     { keys: "Ctrl+I", action: qsTr("Open synopsis & character profiles") },
                     { keys: "Ctrl+T", action: qsTr("Edit title page") },
                     { keys: "Ctrl+N / O / S", action: qsTr("New / Open / Save Fountain file") },
+                    { keys: "Ctrl+Shift+S", action: qsTr("Save as a new file") },
                     { keys: "Ctrl+E", action: qsTr("Export PDF") },
                     { keys: "Ctrl+Shift+E", action: qsTr("Export HWPX") },
                     { keys: "Ctrl+A", action: qsTr("Select entire screenplay") },

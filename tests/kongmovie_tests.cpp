@@ -1596,12 +1596,22 @@ private slots:
         window->requestActivate();
         QVERIFY(QTest::qWaitForWindowActive(window));
 
-        // Verify highlighted button caption uses accentForeground and HWPX button exists.
+        // Verify highlighted button caption uses accentForeground and HWPX / Save As buttons exist.
         auto *pdfBtn = item(window->contentItem(), "exportPdfBtn");
         auto *hwpxBtn = item(window->contentItem(), "exportHwpxBtn");
-        QVERIFY(pdfBtn && hwpxBtn);
+        auto *saveAsBtn = item(window->contentItem(), "saveAsBtn");
+        QVERIFY(pdfBtn && hwpxBtn && saveAsBtn);
         QCOMPARE(pdfBtn->property("contentItem").value<QQuickItem *>()->property("color").value<QColor>(),
                  theme.accentForeground());
+
+        // Clicking Save As saves under a new filename and updates active filePath.
+        const QString savedCopyPath = dir.filePath("renamed_copy.fountain");
+        picker.nextPath = savedCopyPath;
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
+                          saveAsBtn->mapToScene(QPointF(saveAsBtn->width() / 2, saveAsBtn->height() / 2)).toPoint());
+        QTRY_COMPARE(backend.filePath(), QFileInfo(savedCopyPath).absoluteFilePath());
+        QVERIFY(QFileInfo::exists(savedCopyPath));
+        picker.nextPath.clear();
 
         // Click Hollywood & Korean format buttons via real mouse events.
         auto *koreanBtn = item(window->contentItem(), "koreanFormatBtn");
