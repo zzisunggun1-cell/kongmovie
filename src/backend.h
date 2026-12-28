@@ -51,10 +51,64 @@ private:
     QVector<bool> m_startsPage;
 };
 
+struct NoteCard {
+    QString id;
+    double x = 24.0;
+    double y = 24.0;
+    double width = 200.0;
+    double height = 156.0;
+    QString title;
+    QString body;
+    QString color = QStringLiteral("#FFF3A8");
+};
+
+class NoteModel : public QAbstractListModel {
+    Q_OBJECT
+
+public:
+    enum Role {
+        IdRole = Qt::UserRole + 1,
+        XRole,
+        YRole,
+        WidthRole,
+        HeightRole,
+        TitleRole,
+        BodyRole,
+        ColorRole,
+        ZOrderRole,
+    };
+
+    explicit NoteModel(QObject *parent = nullptr);
+
+    int rowCount(const QModelIndex &parent = QModelIndex()) const override;
+    QVariant data(const QModelIndex &index, int role = Qt::DisplayRole) const override;
+    QHash<int, QByteArray> roleNames() const override;
+
+    const QVector<NoteCard> &notes() const { return m_notes; }
+    void resetNotes(const QVector<NoteCard> &notes);
+    QString addNote(double x, double y);
+    bool updateNoteText(const QString &id, const QString &title, const QString &body);
+    bool moveNote(const QString &id, double x, double y);
+    bool resizeNote(const QString &id, double width, double height);
+    bool setNoteColor(const QString &id, const QString &color);
+    bool bringToFront(const QString &id);
+    bool removeNote(const QString &id);
+
+private:
+    int indexOf(const QString &id) const;
+
+    QVector<NoteCard> m_notes;
+    QVector<int> m_zOrders;
+    int m_nextZ = 1;
+    quint64 m_nextId = 1;
+};
+
 class Backend : public QObject {
     Q_OBJECT
 
     Q_PROPERTY(BlockModel *blockModel READ blockModel CONSTANT)
+    Q_PROPERTY(NoteModel *noteModel READ noteModel CONSTANT)
+    Q_PROPERTY(int noteCount READ noteCount NOTIFY notesChanged)
     Q_PROPERTY(QVariantList scenes READ scenes NOTIFY scenesChanged)
     Q_PROPERTY(int activeBlock READ activeBlock WRITE setActiveBlock NOTIFY activeBlockChanged)
     Q_PROPERTY(int activeBlockType READ activeBlockType NOTIFY activeBlockChanged)
@@ -113,6 +167,8 @@ public:
                      QObject *parent = nullptr);
 
     BlockModel *blockModel() { return &m_model; }
+    NoteModel *noteModel() { return &m_noteModel; }
+    int noteCount() const { return m_noteModel.rowCount(); }
     QVariantList scenes() const { return m_scenes; }
     int activeBlock() const { return m_activeBlock; }
     void setActiveBlock(int index);
@@ -212,6 +268,13 @@ public:
     Q_INVOKABLE void copyAllBody();
     Q_INVOKABLE void cutAllBody();
     Q_INVOKABLE void clearAllBody();
+    Q_INVOKABLE QString addNote(double x, double y);
+    Q_INVOKABLE void updateNoteText(const QString &id, const QString &title, const QString &body);
+    Q_INVOKABLE void moveNote(const QString &id, double x, double y);
+    Q_INVOKABLE void resizeNote(const QString &id, double width, double height);
+    Q_INVOKABLE void setNoteColor(const QString &id, const QString &color);
+    Q_INVOKABLE void bringNoteToFront(const QString &id);
+    Q_INVOKABLE void removeNote(const QString &id);
     Q_INVOKABLE QString lastFilePath() const;
 
     // Undo / Redo
@@ -234,6 +297,7 @@ signals:
     void suggestionsChanged();
     void spellCheckChanged();
     void allSelectedChanged();
+    void notesChanged();
     void statusChanged();
     void focusRequested();
 
@@ -265,9 +329,13 @@ private:
     void updateDirty();
     void updateSuggestions(int index);
     void restoreSnapshot(const Screenplay::Document &snapshot, int focusBlock = -1);
+    QString notesFilePathFor(const QString &scriptPath) const;
+    void loadNotesForFile(const QString &scriptPath);
+    void saveNotesToSidecar() const;
 
     Screenplay::Document m_doc;
     BlockModel m_model;
+    NoteModel m_noteModel;
     ScreenplayPrinter::PaginatedScript m_paginated;
     QVariantList m_scenes;
     QStringList m_suggestions;

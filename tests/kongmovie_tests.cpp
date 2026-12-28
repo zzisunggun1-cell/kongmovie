@@ -1126,6 +1126,44 @@ private slots:
         QVERIFY(QFileInfo::exists(dir.filePath("hollywood_out.hwpx")));
     }
 
+    void corkboardNotesPersistPerScript() {
+        QTemporaryDir dir;
+        const QString scriptPath = dir.filePath("board_test.fountain");
+        QVERIFY(write(scriptPath, "Format: korean\n\nS#1. 거실 (낮)\n\n지문.\n"));
+
+        FakeFilePicker picker;
+        Backend backend(&picker, Screenplay::FormatStyle::Korean);
+        QVERIFY(backend.loadFromFile(scriptPath));
+        QCOMPARE(backend.noteCount(), 0);
+
+        const QString id = backend.addNote(80.0, 120.0);
+        QCOMPARE(backend.noteCount(), 1);
+        backend.updateNoteText(id, "1막 아이디어", "엔딩 복선 심기");
+        backend.moveNote(id, 140.0, 90.0);
+        backend.resizeNote(id, 240.0, 180.0);
+        backend.setNoteColor(id, "#FFD1DC");
+
+        // Sidecar JSON is written next to the .fountain file and reloads cleanly.
+        QVERIFY(QFileInfo::exists(scriptPath + ".notes.json"));
+
+        Backend reloaded(&picker, Screenplay::FormatStyle::Korean);
+        QVERIFY(reloaded.loadFromFile(scriptPath));
+        QCOMPARE(reloaded.noteCount(), 1);
+        const QModelIndex idx = reloaded.noteModel()->index(0);
+        QCOMPARE(reloaded.noteModel()->data(idx, NoteModel::TitleRole).toString(), QString("1막 아이디어"));
+        QCOMPARE(reloaded.noteModel()->data(idx, NoteModel::BodyRole).toString(), QString("엔딩 복선 심기"));
+        QCOMPARE(reloaded.noteModel()->data(idx, NoteModel::XRole).toDouble(), 140.0);
+        QCOMPARE(reloaded.noteModel()->data(idx, NoteModel::YRole).toDouble(), 90.0);
+        QCOMPARE(reloaded.noteModel()->data(idx, NoteModel::WidthRole).toDouble(), 240.0);
+        QCOMPARE(reloaded.noteModel()->data(idx, NoteModel::HeightRole).toDouble(), 180.0);
+        QCOMPARE(reloaded.noteModel()->data(idx, NoteModel::ColorRole).toString(), QString("#FFD1DC"));
+
+        // Deleting the last note cleans up the empty sidecar file.
+        reloaded.removeNote(reloaded.noteModel()->data(idx, NoteModel::IdRole).toString());
+        QCOMPARE(reloaded.noteCount(), 0);
+        QVERIFY(!QFileInfo::exists(scriptPath + ".notes.json"));
+    }
+
     void fakePickerReportsErrorsAndLoadsFiles() {
         QTemporaryDir dir;
         const QString path = dir.filePath("sample.fountain");
@@ -1532,14 +1570,38 @@ private slots:
         QTest::keyClick(window, Qt::Key_Escape);
         QTRY_VERIFY(!help->property("visible").toBool());
 
-        // Open Theme mode popover next to the filename and switch Light / Dark / System.
-        auto *themeBtn = item(window->contentItem(), "themeModeBtn");
-        auto *themePopup = window->findChild<QObject *>("themeModePopup");
-        QVERIFY(themeBtn && themePopup);
         auto clickItem = [window](QQuickItem *target) {
             QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
                               target->mapToScene(QPointF(target->width() / 2, target->height() / 2)).toPoint());
         };
+
+        // Open Corkboard split view via Notes button, double-click grid to create a sticky note,
+        // edit it, and close the split view.
+        auto *corkBtn = item(window->contentItem(), "corkboardBtn");
+        auto *corkPane = item(window->contentItem(), "corkboardPane");
+        QVERIFY(corkBtn && corkPane);
+        QVERIFY(!corkPane->isVisible());
+        clickItem(corkBtn);
+        QTRY_VERIFY(corkPane->isVisible());
+        auto *gridArea = item(corkPane, "corkboardGridArea");
+        QVERIFY(gridArea);
+        QTRY_VERIFY(corkPane->width() >= 260 && gridArea->width() >= 200 && gridArea->height() >= 200);
+        const QPoint dclickPt = gridArea->mapToScene(QPointF(160, 140)).toPoint();
+        QTest::mouseDClick(window, Qt::LeftButton, Qt::NoModifier, dclickPt);
+        QTRY_COMPARE(backend.noteCount(), 1);
+        QQuickItem *noteBody0 = nullptr;
+        QTRY_VERIFY((noteBody0 = item(corkPane, "noteBody_0")) != nullptr);
+        QTRY_VERIFY(noteBody0->property("activeFocus").toBool());
+        typeText("Sticky idea");
+        QTRY_COMPARE(backend.noteModel()->data(backend.noteModel()->index(0), NoteModel::BodyRole).toString(),
+                     QString("Sticky idea"));
+        clickItem(corkBtn);
+        QTRY_VERIFY(!corkPane->isVisible());
+
+        // Open Theme mode popover next to the filename and switch Light / Dark / System.
+        auto *themeBtn = item(window->contentItem(), "themeModeBtn");
+        auto *themePopup = window->findChild<QObject *>("themeModePopup");
+        QVERIFY(themeBtn && themePopup);
         clickItem(themeBtn);
         QTRY_VERIFY(themePopup->property("opened").toBool());
         auto *lightBtn = item(window->contentItem(), "themeLightBtn");

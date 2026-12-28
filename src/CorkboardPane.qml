@@ -1,0 +1,515 @@
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Controls.Material
+import QtQuick.Layouts
+
+Rectangle {
+    id: pane
+    objectName: "corkboardPane"
+
+    property bool rightToLeft: false
+    property bool focusNextCreated: false
+    property bool hasNoteFocus: false
+
+    signal closeRequested()
+
+    color: theme.light ? Qt.darker(theme.background, 1.03) : Qt.darker(theme.background, 1.12)
+
+    readonly property color dividerColor: theme.colors.selection || (theme.light ? "#d4d4d4" : "#303038")
+    readonly property color mutedColor: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, theme.light ? 0.58 : 0.55)
+    readonly property var paletteColors: ["#FFF3A8", "#FFD1DC", "#CBE8FF", "#CCF3D8", "#E6D6FF"]
+
+    function createNoteAt(x, y) {
+        const nx = Math.max(12, x - 100)
+        const ny = Math.max(12, y - 24)
+        pane.focusNextCreated = true
+        backend.addNote(nx, ny)
+        pane.focusNextCreated = false
+    }
+
+    // Left (or mirrored right) border separating corkboard from editor.
+    Rectangle {
+        anchors.top: parent.top
+        anchors.bottom: parent.bottom
+        anchors.left: parent.left
+        width: 1
+        color: pane.dividerColor
+        z: 5
+    }
+
+    ColumnLayout {
+        anchors.fill: parent
+        anchors.leftMargin: 1
+        spacing: 0
+        LayoutMirroring.enabled: pane.rightToLeft
+        LayoutMirroring.childrenInherit: true
+
+        // Corkboard header bar
+        Rectangle {
+            Layout.fillWidth: true
+            Layout.preferredHeight: 36
+            color: theme.light ? Qt.darker(theme.background, 1.04) : Qt.lighter(theme.background, 1.12)
+
+            RowLayout {
+                anchors.fill: parent
+                anchors.leftMargin: 12
+                anchors.rightMargin: 8
+                spacing: 6
+
+                Label {
+                    text: qsTr("Corkboard")
+                    font.pixelSize: 12
+                    font.bold: true
+                    color: theme.foreground
+                }
+
+                Label {
+                    visible: backend.noteCount > 0
+                    text: Number(backend.noteCount).toLocaleString(Qt.locale(), 'f', 0)
+                    font.pixelSize: 11
+                    color: pane.mutedColor
+                }
+
+                Item { Layout.fillWidth: true }
+
+                ToolButton {
+                    objectName: "addNoteBtn"
+                    implicitWidth: 26
+                    implicitHeight: 26
+                    padding: 0
+                    focusPolicy: Qt.NoFocus
+                    text: "+"
+                    font.pixelSize: 15
+                    onClicked: {
+                        const offset = (backend.noteCount % 6) * 24
+                        pane.focusNextCreated = true
+                        backend.addNote(
+                            boardFlick.contentX + 24 + offset,
+                            boardFlick.contentY + 24 + offset)
+                        pane.focusNextCreated = false
+                    }
+                    ToolTip.visible: hovered
+                    ToolTip.delay: 400
+                    ToolTip.text: qsTr("Add sticky note")
+                }
+
+                ToolButton {
+                    objectName: "closeCorkboardBtn"
+                    implicitWidth: 26
+                    implicitHeight: 26
+                    padding: 0
+                    focusPolicy: Qt.NoFocus
+                    text: "×"
+                    font.pixelSize: 15
+                    onClicked: pane.closeRequested()
+                    ToolTip.visible: hovered
+                    ToolTip.delay: 400
+                    ToolTip.text: qsTr("Close corkboard")
+                }
+            }
+
+            Rectangle {
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.bottom: parent.bottom
+                height: 1
+                color: pane.dividerColor
+            }
+        }
+
+        // Scrollable gridded corkboard canvas
+        Flickable {
+            id: boardFlick
+            objectName: "corkboardFlick"
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            clip: true
+            boundsBehavior: Flickable.StopAtBounds
+            interactive: false
+
+            readonly property real minCanvasW: Math.max(width, 720)
+            readonly property real minCanvasH: Math.max(height, 960)
+            contentWidth: minCanvasW
+            contentHeight: minCanvasH
+
+            ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+            ScrollBar.horizontal: ScrollBar { policy: ScrollBar.AsNeeded }
+
+            Item {
+                id: canvasRoot
+                width: boardFlick.contentWidth
+                height: boardFlick.contentHeight
+
+                // Crisp corkboard grid lines (24px minor / 120px major)
+                Canvas {
+                    id: gridCanvas
+                    anchors.fill: parent
+                    onWidthChanged: requestPaint()
+                    onHeightChanged: requestPaint()
+
+                    Connections {
+                        target: theme
+                        function onChanged() { gridCanvas.requestPaint() }
+                    }
+
+                    onPaint: {
+                        const ctx = getContext("2d")
+                        ctx.clearRect(0, 0, width, height)
+                        const step = 24
+                        const minor = theme.light ? "rgba(0,0,0,0.06)" : "rgba(255,255,255,0.055)"
+                        const major = theme.light ? "rgba(0,0,0,0.12)" : "rgba(255,255,255,0.11)"
+
+                        ctx.lineWidth = 1
+                        for (let x = 0; x <= width; x += step) {
+                            ctx.strokeStyle = (x % (step * 5) === 0) ? major : minor
+                            ctx.beginPath()
+                            ctx.moveTo(x + 0.5, 0)
+                            ctx.lineTo(x + 0.5, height)
+                            ctx.stroke()
+                        }
+                        for (let y = 0; y <= height; y += step) {
+                            ctx.strokeStyle = (y % (step * 5) === 0) ? major : minor
+                            ctx.beginPath()
+                            ctx.moveTo(0, y + 0.5)
+                            ctx.lineTo(width, y + 0.5)
+                            ctx.stroke()
+                        }
+                    }
+                }
+
+                // Double-click anywhere on the empty grid to drop a sticky note right under the pointer.
+                MouseArea {
+                    id: boardMouse
+                    objectName: "corkboardGridArea"
+                    anchors.fill: parent
+                    onDoubleClicked: (mouse) => {
+                        pane.createNoteAt(mouse.x, mouse.y)
+                    }
+                    onWheel: (wheel) => {
+                        const dx = wheel.pixelDelta.x !== 0 ? wheel.pixelDelta.x : wheel.angleDelta.x * 0.5
+                        const dy = wheel.pixelDelta.y !== 0 ? wheel.pixelDelta.y : wheel.angleDelta.y * 0.5
+                        const maxX = Math.max(0, boardFlick.contentWidth - boardFlick.width)
+                        const maxY = Math.max(0, boardFlick.contentHeight - boardFlick.height)
+                        boardFlick.contentX = Math.max(0, Math.min(maxX, boardFlick.contentX - dx))
+                        boardFlick.contentY = Math.max(0, Math.min(maxY, boardFlick.contentY - dy))
+                    }
+                }
+
+                // Empty-state prompt
+                Label {
+                    visible: backend.noteCount === 0
+                    x: Math.max(20, (boardFlick.width - implicitWidth) / 2)
+                    y: Math.max(40, (boardFlick.height - implicitHeight) / 2)
+                    text: qsTr("Double-click anywhere to add a note")
+                    font.pixelSize: 12
+                    color: pane.mutedColor
+                }
+
+                // Sticky note cards
+                Repeater {
+                    model: backend.noteModel
+
+                    delegate: Rectangle {
+                        id: card
+                        objectName: "noteCard_" + index
+
+                        required property int index
+                        required property string noteId
+                        required property real noteX
+                        required property real noteY
+                        required property real noteWidth
+                        required property real noteHeight
+                        required property string noteTitle
+                        required property string noteBody
+                        required property string noteColor
+                        required property int noteZ
+
+                        property bool syncing: false
+
+                        x: noteX
+                        y: noteY
+                        width: noteWidth
+                        height: noteHeight
+                        z: noteZ + (titleInput.activeFocus || bodyEdit.activeFocus ? 1000 : 0)
+                        radius: Math.min(5, Math.max(2, theme.radius))
+                        color: noteColor
+                        border.color: Qt.darker(noteColor, 1.24)
+                        border.width: 1
+
+                        // Subtle drop-shadow outline under sticky note
+                        Rectangle {
+                            anchors.fill: parent
+                            anchors.topMargin: 2
+                            anchors.leftMargin: 2
+                            anchors.rightMargin: -2
+                            anchors.bottomMargin: -2
+                            radius: parent.radius
+                            color: theme.light ? Qt.rgba(0, 0, 0, 0.08) : Qt.rgba(0, 0, 0, 0.35)
+                            z: -1
+                        }
+
+                        onNoteXChanged: if (!dragMouse.drag.active) x = noteX
+                        onNoteYChanged: if (!dragMouse.drag.active) y = noteY
+                        onNoteWidthChanged: if (!resizeMouse.pressed) width = noteWidth
+                        onNoteHeightChanged: if (!resizeMouse.pressed) height = noteHeight
+
+                        onNoteTitleChanged: {
+                            if (titleInput.text !== noteTitle && !titleInput.inputMethodComposing) {
+                                syncing = true
+                                titleInput.text = noteTitle
+                                syncing = false
+                            }
+                        }
+                        onNoteBodyChanged: {
+                            if (bodyEdit.text !== noteBody && !bodyEdit.inputMethodComposing) {
+                                syncing = true
+                                bodyEdit.text = noteBody
+                                syncing = false
+                            }
+                        }
+
+                        Component.onCompleted: {
+                            syncing = true
+                            titleInput.text = noteTitle
+                            bodyEdit.text = noteBody
+                            syncing = false
+                            if (pane.focusNextCreated)
+                                Qt.callLater(() => bodyEdit.forceActiveFocus())
+                        }
+
+                        ColumnLayout {
+                            anchors.fill: parent
+                            spacing: 0
+
+                            // Sticky note header strip: drag handle + color swatches + delete button
+                            Rectangle {
+                                Layout.fillWidth: true
+                                Layout.preferredHeight: 24
+                                topLeftRadius: card.radius
+                                topRightRadius: card.radius
+                                color: Qt.darker(card.noteColor, 1.07)
+
+                                MouseArea {
+                                    id: dragMouse
+                                    anchors.fill: parent
+                                    preventStealing: true
+                                    cursorShape: pressed ? Qt.ClosedHandCursor : Qt.OpenHandCursor
+                                    drag.target: card
+                                    drag.minimumX: 8
+                                    drag.minimumY: 8
+                                    drag.maximumX: Math.max(8, canvasRoot.width - card.width - 8)
+                                    drag.maximumY: Math.max(8, canvasRoot.height - card.height - 8)
+                                    onPressed: backend.bringNoteToFront(card.noteId)
+                                    onReleased: backend.moveNote(card.noteId, card.x, card.y)
+                                }
+
+                                RowLayout {
+                                    anchors.fill: parent
+                                    anchors.leftMargin: 6
+                                    anchors.rightMargin: 4
+                                    spacing: 4
+
+                                    // 5 sticky-note color swatches
+                                    Repeater {
+                                        model: pane.paletteColors
+                                        delegate: Rectangle {
+                                            required property string modelData
+                                            Layout.preferredWidth: 10
+                                            Layout.preferredHeight: 10
+                                            radius: 5
+                                            color: modelData
+                                            border.color: card.noteColor.toLowerCase() === modelData.toLowerCase()
+                                                          ? "#1E2026"
+                                                          : Qt.rgba(0, 0, 0, 0.28)
+                                            border.width: card.noteColor.toLowerCase() === modelData.toLowerCase() ? 1.5 : 1
+
+                                            MouseArea {
+                                                anchors.fill: parent
+                                                anchors.margins: -2
+                                                cursorShape: Qt.PointingHandCursor
+                                                onClicked: backend.setNoteColor(card.noteId, modelData)
+                                            }
+                                        }
+                                    }
+
+                                    Item { Layout.fillWidth: true }
+
+                                    Rectangle {
+                                        objectName: "deleteNoteBtn_" + card.index
+                                        Layout.preferredWidth: 18
+                                        Layout.preferredHeight: 18
+                                        radius: 3
+                                        color: delMouse.containsMouse ? Qt.rgba(0, 0, 0, 0.12) : "transparent"
+
+                                        Label {
+                                            anchors.centerIn: parent
+                                            text: "×"
+                                            font.pixelSize: 13
+                                            color: "#33353D"
+                                        }
+
+                                        MouseArea {
+                                            id: delMouse
+                                            anchors.fill: parent
+                                            hoverEnabled: true
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: backend.removeNote(card.noteId)
+                                        }
+
+                                        ToolTip.visible: delMouse.containsMouse
+                                        ToolTip.delay: 400
+                                        ToolTip.text: qsTr("Delete note")
+                                    }
+                                }
+                            }
+
+                            // Editable title line
+                            TextInput {
+                                id: titleInput
+                                objectName: "noteTitle_" + card.index
+                                Layout.fillWidth: true
+                                Layout.leftMargin: 8
+                                Layout.rightMargin: 8
+                                Layout.topMargin: 5
+                                Layout.bottomMargin: 3
+                                font.pixelSize: 12
+                                font.bold: true
+                                color: "#1E2026"
+                                selectionColor: theme.accent
+                                selectedTextColor: theme.accentForeground
+                                selectByMouse: true
+                                clip: true
+
+                                onActiveFocusChanged: {
+                                    pane.hasNoteFocus = activeFocus || bodyEdit.activeFocus
+                                    if (activeFocus)
+                                        backend.bringNoteToFront(card.noteId)
+                                }
+                                onTextChanged: {
+                                    if (!card.syncing && text !== card.noteTitle)
+                                        backend.updateNoteText(card.noteId, text, bodyEdit.text)
+                                }
+                                Keys.onReturnPressed: bodyEdit.forceActiveFocus()
+
+                                Label {
+                                    anchors.fill: parent
+                                    visible: titleInput.text.length === 0 && !titleInput.inputMethodComposing
+                                    text: qsTr("Note title")
+                                    font: titleInput.font
+                                    color: Qt.rgba(0.12, 0.13, 0.15, 0.42)
+                                    elide: Text.ElideRight
+                                }
+                            }
+
+                            Rectangle {
+                                Layout.fillWidth: true
+                                Layout.leftMargin: 8
+                                Layout.rightMargin: 8
+                                Layout.preferredHeight: 1
+                                color: Qt.rgba(0, 0, 0, 0.10)
+                            }
+
+                            // Editable body area
+                            Flickable {
+                                Layout.fillWidth: true
+                                Layout.fillHeight: true
+                                Layout.leftMargin: 8
+                                Layout.rightMargin: 8
+                                Layout.topMargin: 5
+                                Layout.bottomMargin: 10
+                                clip: true
+                                contentWidth: width
+                                contentHeight: Math.max(height, bodyEdit.implicitHeight)
+                                boundsBehavior: Flickable.StopAtBounds
+
+                                TextEdit {
+                                    id: bodyEdit
+                                    objectName: "noteBody_" + card.index
+                                    width: parent.width
+                                    height: Math.max(parent.height, implicitHeight)
+                                    wrapMode: TextEdit.Wrap
+                                    font.pixelSize: 12
+                                    color: "#1E2026"
+                                    selectionColor: theme.accent
+                                    selectedTextColor: theme.accentForeground
+                                    selectByMouse: true
+
+                                    onActiveFocusChanged: {
+                                        pane.hasNoteFocus = activeFocus || titleInput.activeFocus
+                                        if (activeFocus)
+                                            backend.bringNoteToFront(card.noteId)
+                                    }
+                                    onTextChanged: {
+                                        if (!card.syncing && text !== card.noteBody)
+                                            backend.updateNoteText(card.noteId, titleInput.text, text)
+                                    }
+
+                                    Label {
+                                        anchors.left: parent.left
+                                        anchors.right: parent.right
+                                        anchors.top: parent.top
+                                        visible: bodyEdit.text.length === 0 && !bodyEdit.inputMethodComposing
+                                        text: qsTr("Write a note...")
+                                        font: bodyEdit.font
+                                        color: Qt.rgba(0.12, 0.13, 0.15, 0.42)
+                                        wrapMode: Text.Wrap
+                                    }
+                                }
+                            }
+                        }
+
+                        // Bottom-right corner resize grip
+                        Item {
+                            anchors.right: parent.right
+                            anchors.bottom: parent.bottom
+                            width: 14
+                            height: 14
+
+                            Canvas {
+                                anchors.fill: parent
+                                onPaint: {
+                                    const ctx = getContext("2d")
+                                    ctx.clearRect(0, 0, width, height)
+                                    ctx.strokeStyle = "rgba(0,0,0,0.28)"
+                                    ctx.lineWidth = 1.2
+                                    ctx.beginPath()
+                                    ctx.moveTo(4, 11); ctx.lineTo(11, 4)
+                                    ctx.moveTo(8, 11); ctx.lineTo(11, 8)
+                                    ctx.stroke()
+                                }
+                            }
+
+                            MouseArea {
+                                id: resizeMouse
+                                anchors.fill: parent
+                                preventStealing: true
+                                cursorShape: Qt.SizeFDiagCursor
+                                property real startX: 0
+                                property real startY: 0
+                                property real startW: 0
+                                property real startH: 0
+
+                                onPressed: (mouse) => {
+                                    backend.bringNoteToFront(card.noteId)
+                                    const pt = mapToItem(canvasRoot, mouse.x, mouse.y)
+                                    startX = pt.x
+                                    startY = pt.y
+                                    startW = card.width
+                                    startH = card.height
+                                }
+                                onPositionChanged: (mouse) => {
+                                    if (!pressed)
+                                        return
+                                    const pt = mapToItem(canvasRoot, mouse.x, mouse.y)
+                                    card.width = Math.max(150, Math.min(420, startW + (pt.x - startX)))
+                                    card.height = Math.max(110, Math.min(380, startH + (pt.y - startY)))
+                                }
+                                onReleased: backend.resizeNote(card.noteId, card.width, card.height)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

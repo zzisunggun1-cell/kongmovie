@@ -7,6 +7,9 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QGuiApplication>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QQuickTextDocument>
 #include <QSaveFile>
 #include <QSettings>
@@ -185,6 +188,159 @@ void BlockModel::recomputeSceneNumbers() {
         else
             m_sceneNumbers[i] = 0;
     }
+}
+
+NoteModel::NoteModel(QObject *parent) : QAbstractListModel(parent) {}
+
+int NoteModel::rowCount(const QModelIndex &parent) const {
+    return parent.isValid() ? 0 : m_notes.size();
+}
+
+QVariant NoteModel::data(const QModelIndex &index, int role) const {
+    if (!index.isValid() || index.row() < 0 || index.row() >= m_notes.size())
+        return {};
+    const NoteCard &n = m_notes[index.row()];
+    switch (role) {
+    case IdRole:
+        return n.id;
+    case XRole:
+        return n.x;
+    case YRole:
+        return n.y;
+    case WidthRole:
+        return n.width;
+    case HeightRole:
+        return n.height;
+    case TitleRole:
+        return n.title;
+    case BodyRole:
+        return n.body;
+    case ColorRole:
+        return n.color;
+    case ZOrderRole:
+        return m_zOrders.value(index.row(), 1);
+    default:
+        return {};
+    }
+}
+
+QHash<int, QByteArray> NoteModel::roleNames() const {
+    return {
+        {IdRole, "noteId"},
+        {XRole, "noteX"},
+        {YRole, "noteY"},
+        {WidthRole, "noteWidth"},
+        {HeightRole, "noteHeight"},
+        {TitleRole, "noteTitle"},
+        {BodyRole, "noteBody"},
+        {ColorRole, "noteColor"},
+        {ZOrderRole, "noteZ"},
+    };
+}
+
+void NoteModel::resetNotes(const QVector<NoteCard> &notes) {
+    beginResetModel();
+    m_notes = notes;
+    m_zOrders.resize(notes.size());
+    m_nextZ = 1;
+    for (int i = 0; i < notes.size(); ++i)
+        m_zOrders[i] = m_nextZ++;
+    endResetModel();
+}
+
+int NoteModel::indexOf(const QString &id) const {
+    for (int i = 0; i < m_notes.size(); ++i) {
+        if (m_notes[i].id == id)
+            return i;
+    }
+    return -1;
+}
+
+QString NoteModel::addNote(double x, double y) {
+    NoteCard card;
+    card.id = QStringLiteral("note_%1_%2").arg(QDateTime::currentMSecsSinceEpoch()).arg(m_nextId++);
+    card.x = std::max(8.0, x);
+    card.y = std::max(8.0, y);
+    const int row = m_notes.size();
+    beginInsertRows(QModelIndex(), row, row);
+    m_notes.push_back(card);
+    m_zOrders.push_back(m_nextZ++);
+    endInsertRows();
+    return card.id;
+}
+
+bool NoteModel::updateNoteText(const QString &id, const QString &title, const QString &body) {
+    const int row = indexOf(id);
+    if (row < 0)
+        return false;
+    if (m_notes[row].title == title && m_notes[row].body == body)
+        return false;
+    m_notes[row].title = title;
+    m_notes[row].body = body;
+    const QModelIndex idx = index(row);
+    emit dataChanged(idx, idx, {TitleRole, BodyRole});
+    return true;
+}
+
+bool NoteModel::moveNote(const QString &id, double x, double y) {
+    const int row = indexOf(id);
+    if (row < 0)
+        return false;
+    const double nx = std::max(8.0, x);
+    const double ny = std::max(8.0, y);
+    if (std::abs(m_notes[row].x - nx) < 0.5 && std::abs(m_notes[row].y - ny) < 0.5)
+        return false;
+    m_notes[row].x = nx;
+    m_notes[row].y = ny;
+    const QModelIndex idx = index(row);
+    emit dataChanged(idx, idx, {XRole, YRole});
+    return true;
+}
+
+bool NoteModel::resizeNote(const QString &id, double width, double height) {
+    const int row = indexOf(id);
+    if (row < 0)
+        return false;
+    const double nw = std::clamp(width, 150.0, 420.0);
+    const double nh = std::clamp(height, 110.0, 380.0);
+    if (std::abs(m_notes[row].width - nw) < 0.5 && std::abs(m_notes[row].height - nh) < 0.5)
+        return false;
+    m_notes[row].width = nw;
+    m_notes[row].height = nh;
+    const QModelIndex idx = index(row);
+    emit dataChanged(idx, idx, {WidthRole, HeightRole});
+    return true;
+}
+
+bool NoteModel::setNoteColor(const QString &id, const QString &color) {
+    const int row = indexOf(id);
+    if (row < 0 || color.isEmpty() || m_notes[row].color == color)
+        return false;
+    m_notes[row].color = color;
+    const QModelIndex idx = index(row);
+    emit dataChanged(idx, idx, {ColorRole});
+    return true;
+}
+
+bool NoteModel::bringToFront(const QString &id) {
+    const int row = indexOf(id);
+    if (row < 0)
+        return false;
+    m_zOrders[row] = m_nextZ++;
+    const QModelIndex idx = index(row);
+    emit dataChanged(idx, idx, {ZOrderRole});
+    return true;
+}
+
+bool NoteModel::removeNote(const QString &id) {
+    const int row = indexOf(id);
+    if (row < 0)
+        return false;
+    beginRemoveRows(QModelIndex(), row, row);
+    m_notes.removeAt(row);
+    m_zOrders.removeAt(row);
+    endRemoveRows();
+    return true;
 }
 
 Backend::Backend(FilePicker *picker, Screenplay::FormatStyle defaultFormat, QObject *parent)
@@ -460,6 +616,109 @@ void Backend::clearAllBody() {
     requestFocus(0, 0);
 }
 
+QString Backend::addNote(double x, double y) {
+    const QString id = m_noteModel.addNote(x, y);
+    emit notesChanged();
+    saveNotesToSidecar();
+    return id;
+}
+
+void Backend::updateNoteText(const QString &id, const QString &title, const QString &body) {
+    if (m_noteModel.updateNoteText(id, title, body))
+        saveNotesToSidecar();
+}
+
+void Backend::moveNote(const QString &id, double x, double y) {
+    if (m_noteModel.moveNote(id, x, y))
+        saveNotesToSidecar();
+}
+
+void Backend::resizeNote(const QString &id, double width, double height) {
+    if (m_noteModel.resizeNote(id, width, height))
+        saveNotesToSidecar();
+}
+
+void Backend::setNoteColor(const QString &id, const QString &color) {
+    if (m_noteModel.setNoteColor(id, color))
+        saveNotesToSidecar();
+}
+
+void Backend::bringNoteToFront(const QString &id) {
+    m_noteModel.bringToFront(id);
+}
+
+void Backend::removeNote(const QString &id) {
+    if (m_noteModel.removeNote(id)) {
+        emit notesChanged();
+        saveNotesToSidecar();
+    }
+}
+
+QString Backend::notesFilePathFor(const QString &scriptPath) const {
+    if (scriptPath.isEmpty())
+        return {};
+    return scriptPath + QStringLiteral(".notes.json");
+}
+
+void Backend::loadNotesForFile(const QString &scriptPath) {
+    QVector<NoteCard> loaded;
+    const QString path = notesFilePathFor(scriptPath);
+    if (!path.isEmpty()) {
+        QFile file(path);
+        if (file.open(QIODevice::ReadOnly)) {
+            const QJsonDocument doc = QJsonDocument::fromJson(file.readAll());
+            const QJsonArray arr = doc.object().value(QStringLiteral("notes")).toArray();
+            for (const QJsonValue &v : arr) {
+                const QJsonObject o = v.toObject();
+                NoteCard card;
+                card.id = o.value(QStringLiteral("id")).toString();
+                if (card.id.isEmpty())
+                    card.id = QStringLiteral("note_%1").arg(loaded.size() + 1);
+                card.x = std::max(8.0, o.value(QStringLiteral("x")).toDouble(24.0));
+                card.y = std::max(8.0, o.value(QStringLiteral("y")).toDouble(24.0));
+                card.width = std::clamp(o.value(QStringLiteral("width")).toDouble(200.0), 150.0, 420.0);
+                card.height = std::clamp(o.value(QStringLiteral("height")).toDouble(156.0), 110.0, 380.0);
+                card.title = o.value(QStringLiteral("title")).toString();
+                card.body = o.value(QStringLiteral("body")).toString();
+                card.color = o.value(QStringLiteral("color")).toString(QStringLiteral("#FFF3A8"));
+                loaded.push_back(card);
+            }
+        }
+    }
+    m_noteModel.resetNotes(loaded);
+    emit notesChanged();
+}
+
+void Backend::saveNotesToSidecar() const {
+    if (m_filePath.isEmpty() || !qEnvironmentVariableIsEmpty("OMARCHY_LOOK_SCREENSHOT"))
+        return;
+    const QString path = notesFilePathFor(m_filePath);
+    const auto &notes = m_noteModel.notes();
+    if (notes.isEmpty()) {
+        if (QFileInfo::exists(path))
+            QFile::remove(path);
+        return;
+    }
+    QJsonArray arr;
+    for (const NoteCard &n : notes) {
+        arr.push_back(QJsonObject{
+            {QStringLiteral("id"), n.id},
+            {QStringLiteral("x"), n.x},
+            {QStringLiteral("y"), n.y},
+            {QStringLiteral("width"), n.width},
+            {QStringLiteral("height"), n.height},
+            {QStringLiteral("title"), n.title},
+            {QStringLiteral("body"), n.body},
+            {QStringLiteral("color"), n.color},
+        });
+    }
+    const QByteArray bytes = QJsonDocument(QJsonObject{{QStringLiteral("notes"), arr}}).toJson(QJsonDocument::Indented);
+    QSaveFile file(path);
+    file.setDirectWriteFallback(false);
+    if (file.open(QIODevice::WriteOnly | QIODevice::Text) && file.write(bytes) == bytes.size())
+        file.commit();
+}
+
 QVariantMap Backend::spellInfoAt(int blockIndex, int cursorPos) const {
     QVariantMap info{
         {"misspelled", false},
@@ -649,6 +908,8 @@ void Backend::newDocument() {
     m_doc.hasExplicitFormat = true;
     m_doc.blocks.push_back({Screenplay::BlockType::SceneHeading, QString()});
     m_model.resetBlocks(m_doc.blocks);
+    m_noteModel.resetNotes({});
+    emit notesChanged();
     m_filePath.clear();
     m_undoStack.clear();
     m_redoStack.clear();
@@ -682,6 +943,7 @@ bool Backend::loadFromFile(const QString &path) {
     m_doc = Screenplay::parseFountain(text, m_defaultFormat);
     m_model.resetBlocks(m_doc.blocks);
     m_filePath = QFileInfo(path).absoluteFilePath();
+    loadNotesForFile(m_filePath);
     if (qEnvironmentVariableIsEmpty("OMARCHY_LOOK_SCREENSHOT")) {
         QSettings settings("kongmovie", "kongmovie");
         settings.setValue("lastFilePath", m_filePath);
@@ -729,6 +991,7 @@ bool Backend::saveToFile(const QString &path) {
     }
 
     m_filePath = QFileInfo(path).absoluteFilePath();
+    saveNotesToSidecar();
     if (qEnvironmentVariableIsEmpty("OMARCHY_LOOK_SCREENSHOT")) {
         QSettings settings("kongmovie", "kongmovie");
         settings.setValue("lastFilePath", m_filePath);

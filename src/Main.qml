@@ -26,6 +26,7 @@ ApplicationWindow {
     readonly property color mutedColor: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, theme.light ? 0.62 : 0.60)
 
     property bool showNavigator: true
+    property bool showCorkboard: false
     property int mode: 0 // 0 = Editor, 1 = Print Preview
     property int previewPage: 0
     property string pendingAction: ""
@@ -124,16 +125,17 @@ ApplicationWindow {
     Shortcut { sequences: ["Ctrl+P", "Ctrl+Shift+P"]; onActivated: win.mode = (win.mode === 0 ? 1 : 0) }
     Shortcut { sequence: "Ctrl+Shift+F"; onActivated: backend.toggleFormat() }
     Shortcut { sequence: "Ctrl+B"; onActivated: win.showNavigator = !win.showNavigator }
+    Shortcut { sequence: "Ctrl+M"; onActivated: win.showCorkboard = !win.showCorkboard }
     Shortcut { sequence: "Ctrl+T"; onActivated: titleDialog.open() }
     Shortcut { sequences: ["Ctrl++", "Ctrl+="]; onActivated: backend.increaseFontSize() }
     Shortcut { sequence: "Ctrl+-"; onActivated: backend.decreaseFontSize() }
     Shortcut { sequence: "Ctrl+0"; onActivated: backend.resetFontSize() }
     Shortcut { sequences: [StandardKey.Undo]; enabled: !win.modalOpen; onActivated: { backend.allSelected = false; backend.undo() } }
     Shortcut { sequences: [StandardKey.Redo]; enabled: !win.modalOpen; onActivated: { backend.allSelected = false; backend.redo() } }
-    Shortcut { sequences: [StandardKey.SelectAll, "Meta+A"]; enabled: !win.modalOpen; onActivated: backend.allSelected = true }
-    Shortcut { sequences: [StandardKey.Copy, "Meta+C"]; enabled: !win.modalOpen && backend.allSelected; onActivated: backend.copyAllBody() }
-    Shortcut { sequences: [StandardKey.Cut, "Meta+X"]; enabled: !win.modalOpen && backend.allSelected && win.mode === 0; onActivated: backend.cutAllBody() }
-    Shortcut { sequence: "Escape"; enabled: !win.modalOpen && backend.allSelected; onActivated: backend.allSelected = false }
+    Shortcut { sequences: [StandardKey.SelectAll, "Meta+A"]; enabled: !win.modalOpen && !corkboardPane.hasNoteFocus; onActivated: backend.allSelected = true }
+    Shortcut { sequences: [StandardKey.Copy, "Meta+C"]; enabled: !win.modalOpen && !corkboardPane.hasNoteFocus && backend.allSelected; onActivated: backend.copyAllBody() }
+    Shortcut { sequences: [StandardKey.Cut, "Meta+X"]; enabled: !win.modalOpen && !corkboardPane.hasNoteFocus && backend.allSelected && win.mode === 0; onActivated: backend.cutAllBody() }
+    Shortcut { sequence: "Escape"; enabled: !win.modalOpen && !corkboardPane.hasNoteFocus && backend.allSelected; onActivated: backend.allSelected = false }
     Shortcut { sequence: "Ctrl+1"; enabled: !win.modalOpen; onActivated: backend.setBlockType(backend.activeBlock, 0) }
     Shortcut { sequence: "Ctrl+2"; enabled: !win.modalOpen; onActivated: backend.setBlockType(backend.activeBlock, 1) }
     Shortcut { sequence: "Ctrl+3"; enabled: !win.modalOpen; onActivated: backend.setBlockType(backend.activeBlock, 2) }
@@ -516,6 +518,36 @@ ApplicationWindow {
 
                     // Primary file & utility buttons
                     ToolButton {
+                        id: corkboardBtn
+                        objectName: "corkboardBtn"
+                        focusPolicy: Qt.NoFocus
+                        text: qsTr("Notes")
+                        font.pixelSize: 12
+                        font.bold: win.showCorkboard
+                        highlighted: win.showCorkboard
+                        Material.roundedScale: theme.radius
+                        onClicked: win.showCorkboard = !win.showCorkboard
+                        ToolTip.visible: hovered
+                        ToolTip.delay: 400
+                        ToolTip.text: qsTr("Toggle corkboard notes (Ctrl+M)")
+                        background: Rectangle {
+                            radius: Math.min(4, theme.radius)
+                            color: win.showCorkboard
+                                   ? Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b, 0.18)
+                                   : (corkboardBtn.hovered
+                                      ? Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.08)
+                                      : "transparent")
+                            border.color: win.showCorkboard ? theme.accent : "transparent"
+                        }
+                        contentItem: Label {
+                            text: corkboardBtn.text
+                            font: corkboardBtn.font
+                            color: win.showCorkboard ? theme.accent : theme.foreground
+                            horizontalAlignment: Text.AlignHCenter
+                            verticalAlignment: Text.AlignVCenter
+                        }
+                    }
+                    ToolButton {
                         focusPolicy: Qt.NoFocus
                         text: qsTr("Title")
                         font.pixelSize: 12
@@ -764,10 +796,26 @@ ApplicationWindow {
                     rightToLeft: win.rightToLeft
                 }
 
-                StackLayout {
+                SplitView {
+                    id: mainSplit
                     Layout.fillWidth: true
                     Layout.fillHeight: true
-                    currentIndex: win.mode
+                    orientation: Qt.Horizontal
+
+                    handle: Rectangle {
+                        implicitWidth: 5
+                        color: SplitHandle.pressed
+                               ? theme.accent
+                               : (SplitHandle.hovered
+                                  ? Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b, 0.4)
+                                  : "transparent")
+                    }
+
+                    StackLayout {
+                        SplitView.fillWidth: true
+                        SplitView.minimumWidth: 360
+                        Layout.fillHeight: true
+                        currentIndex: win.mode
 
                     // Page 0: Screenplay Editor
                     Item {
@@ -1273,6 +1321,16 @@ ApplicationWindow {
                         }
                     }
                 }
+
+                    CorkboardPane {
+                        id: corkboardPane
+                        SplitView.preferredWidth: 380
+                        SplitView.minimumWidth: 260
+                        visible: win.showCorkboard
+                        rightToLeft: win.rightToLeft
+                        onCloseRequested: win.showCorkboard = false
+                    }
+                }
             }
 
             // Bottom status bar
@@ -1534,6 +1592,7 @@ ApplicationWindow {
                     { keys: "← / → / ↑ / ↓", action: qsTr("Turn pages in print preview") },
                     { keys: "Ctrl++ / - / 0", action: qsTr("Increase / decrease / reset font size") },
                     { keys: "Ctrl+B", action: qsTr("Toggle scene navigator") },
+                    { keys: "Ctrl+M", action: qsTr("Toggle corkboard notes") },
                     { keys: "Ctrl+T", action: qsTr("Edit title page") },
                     { keys: "Ctrl+N / O / S", action: qsTr("New / Open / Save Fountain file") },
                     { keys: "Ctrl+E", action: qsTr("Export PDF") },

@@ -3,6 +3,7 @@
         <file alias="Main.qml">Main.qml</file>
         <file alias="SceneNavigator.qml">SceneNavigator.qml</file>
         <file alias="BlockRow.qml">BlockRow.qml</file>
+        <file alias="CorkboardPane.qml">CorkboardPane.qml</file>
         <file alias="kongmovie.svg">../share/kongmovie.svg</file>
         <file alias="i18n/en.json">i18n/en.json</file>
         <file alias="i18n/ko.json">i18n/ko.json</file>
