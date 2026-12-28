@@ -482,7 +482,10 @@ QString buildHeaderXml(const Screenplay::Document &doc, double baseFontPt) {
     xml += buildParaPrXml(ParaTitleCenter, QStringLiteral("CENTER"), 0.0, 0.0, 180.0, 16.0, 150, 2, false);
     xml += buildParaPrXml(ParaTitleMeta, QStringLiteral("CENTER"), 0.0, 0.0, 8.0, 0.0, 150, 2, false);
     xml += buildParaPrXml(ParaTitleContact, QStringLiteral("LEFT"), 0.0, 0.0, 140.0, 0.0, 145, 2, false);
-    xml += buildParaPrXml(ParaKoreanPaired, QStringLiteral("LEFT"), dlgBox.leftPt, rightMargin(dlgBox),
+    // In Hancom HWPX, negative `intent` (내어쓰기) indents lines 2+ from `left`,
+    // while keeping line 1 at `left`. Use left=0 + intent=-104pt so Character
+    // sits flush left at 0pt and wrapped dialogue lines align cleanly at 104pt.
+    xml += buildParaPrXml(ParaKoreanPaired, QStringLiteral("LEFT"), 0.0, rightMargin(dlgBox),
                           8.0, 0.0, linePct(dlgBox.lineHeight), 2, false, -dlgBox.leftPt, 1);
 
     xml += QStringLiteral(

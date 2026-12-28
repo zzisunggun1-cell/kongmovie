@@ -1099,6 +1099,8 @@ private slots:
                                      "  sec = z.read('Contents/section0.xml').decode('utf-8')\n"
                                      "  ET.fromstring(hdr); ET.fromstring(sec)\n"
                                      "  assert 'tabPr id=\"1\"' in hdr and 'value=\"-10400\"' in hdr\n"
+                                     "  p9 = hdr.split('paraPr id=\"9\"')[1].split('</hh:paraPr>')[0]\n"
+                                     "  assert '<hc:intent value=\"-10400\"' in p9 and '<hc:left value=\"0\"' in p9\n"
                                      "  assert 'paraPrIDRef=\"9\"' in sec\n"
                                      "  p = sec.split('paraPrIDRef=\"9\"')[1].split('</hp:p>')[0]\n"
                                      "  assert '민수<hp:tab' in p and '(낮게)' in p and '이제 출발해요.' in p\n",
@@ -1486,6 +1488,7 @@ private slots:
         QTRY_VERIFY(extPopup->property("visible").toBool());
         auto *voOption = item(extPopup, "suggestionItem_1");
         QVERIFY(voOption);
+        QTRY_VERIFY(voOption->y() > 0);
         QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
                           voOption->mapToScene(QPointF(voOption->width() / 2, voOption->height() / 2)).toPoint());
         QCOMPARE(backend.blockModel()->data(backend.blockModel()->index(4), BlockModel::TextRole).toString(),
