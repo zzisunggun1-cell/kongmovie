@@ -812,8 +812,10 @@ ApplicationWindow {
                     }
 
                     StackLayout {
+                        id: editorStack
+                        objectName: "editorStack"
                         SplitView.fillWidth: true
-                        SplitView.minimumWidth: 360
+                        SplitView.minimumWidth: 260
                         Layout.fillHeight: true
                         currentIndex: win.mode
 
@@ -1324,7 +1326,7 @@ ApplicationWindow {
 
                     CorkboardPane {
                         id: corkboardPane
-                        SplitView.preferredWidth: 380
+                        SplitView.preferredWidth: Math.max(260, Math.round((mainSplit.width - 5) / 2))
                         SplitView.minimumWidth: 260
                         visible: win.showCorkboard
                         rightToLeft: win.rightToLeft

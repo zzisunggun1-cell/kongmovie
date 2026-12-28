@@ -1584,8 +1584,11 @@ private slots:
         clickItem(corkBtn);
         QTRY_VERIFY(corkPane->isVisible());
         auto *gridArea = item(corkPane, "corkboardGridArea");
-        QVERIFY(gridArea);
+        auto *editorStack = item(window->contentItem(), "editorStack");
+        QVERIFY(gridArea && editorStack);
         QTRY_VERIFY(corkPane->width() >= 260 && gridArea->width() >= 200 && gridArea->height() >= 200);
+        // Initially opens as an equal 50:50 split between the editor and corkboard.
+        QTRY_VERIFY(std::abs(corkPane->width() - editorStack->width()) <= 6);
         const QPoint dclickPt = gridArea->mapToScene(QPointF(160, 140)).toPoint();
         QTest::mouseDClick(window, Qt::LeftButton, Qt::NoModifier, dclickPt);
         QTRY_COMPARE(backend.noteCount(), 1);
