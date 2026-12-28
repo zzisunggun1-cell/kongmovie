@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Controls.Material
 import QtQuick.Layouts
+import KongMovie 1.0
 
 Rectangle {
     id: pane
@@ -125,27 +126,61 @@ Rectangle {
             contentWidth: Math.max(width, 9600, backend.notesMaxRight + 480)
             contentHeight: Math.max(height, 12000, backend.notesMaxBottom + 480)
 
-            ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
-            ScrollBar.horizontal: ScrollBar { policy: ScrollBar.AsNeeded }
-
-            // Handle mouse-wheel and 2-finger touchpad scrolling anywhere over the corkboard
-            // (both empty grid and sticky notes). Shift+Wheel scrolls horizontally with a vertical wheel.
-            WheelHandler {
-                target: null
-                acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
-                onWheel: (event) => {
-                    let dx = event.pixelDelta.x !== 0 ? event.pixelDelta.x : event.angleDelta.x * 0.6
-                    let dy = event.pixelDelta.y !== 0 ? event.pixelDelta.y : event.angleDelta.y * 0.6
-                    if ((event.modifiers & Qt.ShiftModifier) && dx === 0 && dy !== 0) {
-                        dx = dy
-                        dy = 0
-                    }
-                    const maxX = Math.max(0, boardFlick.contentWidth - boardFlick.width)
-                    const maxY = Math.max(0, boardFlick.contentHeight - boardFlick.height)
-                    boardFlick.contentX = Math.max(0, Math.min(maxX, boardFlick.contentX - dx))
-                    boardFlick.contentY = Math.max(0, Math.min(maxY, boardFlick.contentY - dy))
-                    event.accepted = true
+            ScrollBar.vertical: ScrollBar {
+                id: corkVBar
+                objectName: "corkboardVScrollBar"
+                policy: ScrollBar.AlwaysOn
+                interactive: true
+                hoverEnabled: true
+                implicitWidth: 12
+                padding: 2
+                bottomPadding: 14
+                contentItem: Rectangle {
+                    implicitWidth: 8
+                    radius: 4
+                    color: corkVBar.pressed
+                           ? theme.accent
+                           : (corkVBar.hovered
+                              ? Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.48)
+                              : Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.28))
                 }
+                background: Rectangle {
+                    color: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.05)
+                }
+            }
+
+            ScrollBar.horizontal: ScrollBar {
+                id: corkHBar
+                objectName: "corkboardHScrollBar"
+                policy: ScrollBar.AlwaysOn
+                interactive: true
+                hoverEnabled: true
+                implicitHeight: 12
+                padding: 2
+                rightPadding: 14
+                contentItem: Rectangle {
+                    implicitHeight: 8
+                    radius: 4
+                    color: corkHBar.pressed
+                           ? theme.accent
+                           : (corkHBar.hovered
+                              ? Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.48)
+                              : Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.28))
+                }
+                background: Rectangle {
+                    color: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.05)
+                }
+            }
+
+            // Two-axis touchpad (horizontal + vertical with kinetic glide & 2-finger stop)
+            // and direct zero-inertia mouse-wheel scrolling (Shift+Wheel for horizontal).
+            SmoothScroller {
+                id: boardScroller
+                objectName: "corkboardScroller"
+                target: boardFlick
+                enabled: pane.visible
+                horizontalEnabled: true
+                contentScale: 1.0
             }
 
             Item {
@@ -222,6 +257,7 @@ Rectangle {
                     property real startContentY: 0
 
                     onPressed: (mouse) => {
+                        boardScroller.stop()
                         const p = boardMouse.mapToItem(boardFlick, mouse.x, mouse.y)
                         pressViewX = p.x
                         pressViewY = p.y

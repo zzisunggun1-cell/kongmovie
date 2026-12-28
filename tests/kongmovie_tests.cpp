@@ -1747,9 +1747,31 @@ private slots:
         auto *editorStack = item(window->contentItem(), "editorStack");
         QVERIFY(corkFlick && gridArea && editorStack);
         QTRY_VERIFY(corkPane->width() >= 260 && gridArea->width() >= 200 && gridArea->height() >= 200);
-        // Corkboard canvas is 10x10 (9600 × 12000) and supports scrolling far across the board.
+        // Corkboard canvas is 10x10 (9600 × 12000), shows always-on vertical & horizontal
+        // scrollbars, and scrolls horizontally via 2-finger touchpad gestures.
         QVERIFY(corkFlick->property("contentWidth").toDouble() >= 9600.0);
         QVERIFY(corkFlick->property("contentHeight").toDouble() >= 12000.0);
+        auto *corkVBar = item(corkPane, "corkboardVScrollBar");
+        auto *corkHBar = item(corkPane, "corkboardHScrollBar");
+        QVERIFY(corkVBar && corkHBar);
+        QVERIFY(corkVBar->isVisible() && corkHBar->isVisible());
+        const QPointF corkCenter = corkFlick->mapToScene(QPointF(corkFlick->width() / 2, corkFlick->height() / 2));
+        auto sendCorkTouchpad = [&](const QPoint &pixelDelta, const QPoint &angleDelta, Qt::ScrollPhase phase) {
+            QWheelEvent ev(corkCenter, window->mapToGlobal(corkCenter), pixelDelta, angleDelta,
+                           Qt::NoButton, Qt::NoModifier, phase, false, Qt::MouseEventSynthesizedBySystem);
+            QCoreApplication::sendEvent(window, &ev);
+        };
+        sendCorkTouchpad(QPoint(0, 0), QPoint(0, 0), Qt::ScrollBegin);
+        sendCorkTouchpad(QPoint(-40, -20), QPoint(-480, -240), Qt::ScrollUpdate);
+        sendCorkTouchpad(QPoint(-40, -10), QPoint(-480, -120), Qt::ScrollUpdate);
+        sendCorkTouchpad(QPoint(0, 0), QPoint(0, 0), Qt::ScrollEnd);
+        QTRY_VERIFY(corkFlick->property("contentX").toDouble() > 150.0);
+        QTRY_VERIFY(corkFlick->property("contentY").toDouble() > 50.0);
+        // Reset back to top-left before double-clicking a note at (160, 140).
+        if (auto *corkScroller = corkPane->findChild<QObject *>("corkboardScroller"))
+            QMetaObject::invokeMethod(corkScroller, "stop");
+        corkFlick->setProperty("contentX", 0.0);
+        corkFlick->setProperty("contentY", 0.0);
         // Initially opens as an equal 50:50 split between the editor and corkboard.
         QTRY_VERIFY(std::abs(corkPane->width() - editorStack->width()) <= 6);
         const QPoint dclickPt = gridArea->mapToScene(QPointF(160, 140)).toPoint();

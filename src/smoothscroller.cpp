@@ -281,6 +281,17 @@ void SmoothScroller::setEnabled(bool enabled) {
     emit enabledChanged();
 }
 
+void SmoothScroller::setHorizontalEnabled(bool enabled) {
+    if (m_horizontalEnabled == enabled)
+        return;
+    m_horizontalEnabled = enabled;
+    if (!m_horizontalEnabled) {
+        m_velocityScreenPxX = 0.0;
+        m_samplesX.clear();
+    }
+    emit horizontalEnabledChanged();
+}
+
 void SmoothScroller::setContentScale(qreal scale) {
     const qreal clamped = std::max<qreal>(0.1, scale);
     if (qFuzzyCompare(m_contentScale, clamped))
@@ -312,6 +323,7 @@ void SmoothScroller::stopMotionTimersOnly() {
     m_coasting = false;
     m_springing = false;
     m_velocityScreenPx = 0.0;
+    m_velocityScreenPxX = 0.0;
     if (wasActive)
         emit activeChanged();
 }
@@ -319,6 +331,7 @@ void SmoothScroller::stopMotionTimersOnly() {
 void SmoothScroller::stop() {
     stopMotionTimersOnly();
     m_samples.clear();
+    m_samplesX.clear();
     m_gestureActive = false;
     if (std::abs(m_overscrollScreenPx) > 1e-4) {
         clampToBoundsNow();
@@ -333,6 +346,7 @@ void SmoothScroller::cancelKineticScroll() {
         std::fprintf(stderr, "[SmoothScroller] kinetic scroll cancelled by finger touch\n");
     stopMotionTimersOnly();
     m_samples.clear();
+    m_samplesX.clear();
 }
 
 void SmoothScroller::onWaylandHoldBegin(quint32 fingers) {
@@ -380,6 +394,16 @@ double SmoothScroller::rawTouchpadScreenDelta(const QWheelEvent *ev) const {
         return static_cast<double>(ev->pixelDelta().y()) * m_touchpadGain;
     if (ev->angleDelta().y() != 0)
         return (static_cast<double>(ev->angleDelta().y()) / 120.0) * (m_wheelStep * 0.75);
+    return 0.0;
+}
+
+double SmoothScroller::rawTouchpadScreenDeltaX(const QWheelEvent *ev) const {
+    if (!m_horizontalEnabled)
+        return 0.0;
+    if (ev->pixelDelta().x() != 0)
+        return static_cast<double>(ev->pixelDelta().x()) * m_touchpadGain;
+    if (ev->angleDelta().x() != 0)
+        return (static_cast<double>(ev->angleDelta().x()) / 120.0) * (m_wheelStep * 0.75);
     return 0.0;
 }
 
@@ -437,7 +461,9 @@ bool SmoothScroller::handleWheel(QWheelEvent *ev) {
 
     if (touchpad) {
         WaylandHoldWatcher::instance()->ensureAttached();
+        const double screenDx = rawTouchpadScreenDeltaX(ev);
         const double screenDy = rawTouchpadScreenDelta(ev);
+        const bool hasDelta = std::abs(screenDx) > 0.0 || std::abs(screenDy) > 0.0;
 
         switch (phase) {
         case Qt::ScrollBegin:
@@ -447,10 +473,11 @@ bool SmoothScroller::handleWheel(QWheelEvent *ev) {
             if (!m_gestureActive) {
                 m_gestureActive = true;
                 m_samples.clear();
+                m_samplesX.clear();
             }
             emit userScrolled();
-            if (std::abs(screenDy) > 0.0)
-                handleTouchpadDelta(screenDy, true);
+            if (hasDelta)
+                handleTouchpadDelta(screenDx, screenDy, true);
             ev->accept();
             return true;
 
@@ -459,9 +486,16 @@ bool SmoothScroller::handleWheel(QWheelEvent *ev) {
             m_receivedNativeMomentum = true;
             m_gestureActive = false;
             stopMotionTimersOnly();
-            if (std::abs(screenDy) > 0.0) {
+            if (hasDelta) {
                 emit userScrolled();
-                applyElasticTouchpadDelta(screenDy);
+                if (std::abs(screenDx) > 0.0)
+                    applyBoundedDeltaX(screenDx);
+                if (std::abs(screenDy) > 0.0) {
+                    if (m_horizontalEnabled)
+                        applyBoundedWheelDelta(screenDy);
+                    else
+                        applyElasticTouchpadDelta(screenDy);
+                }
             }
             ev->accept();
             return true;
@@ -471,9 +505,9 @@ bool SmoothScroller::handleWheel(QWheelEvent *ev) {
             // Process release only on the first ScrollEnd of an active gesture so the duplicate
             // axis stop never cancels the kinetic glide that just started.
             m_sawScrollPhase = true;
-            if (std::abs(screenDy) > 0.0) {
+            if (hasDelta) {
                 m_gestureActive = true;
-                handleTouchpadDelta(screenDy, true);
+                handleTouchpadDelta(screenDx, screenDy, true);
             }
             if (m_gestureActive) {
                 m_gestureActive = false;
@@ -486,8 +520,8 @@ bool SmoothScroller::handleWheel(QWheelEvent *ev) {
             // Fingers are still touching the touchpad: track 1:1 with zero coasting timer.
             m_sawScrollPhase = true;
             m_gestureActive = true;
-            if (std::abs(screenDy) > 0.0)
-                handleTouchpadDelta(screenDy, true);
+            if (hasDelta)
+                handleTouchpadDelta(screenDx, screenDy, true);
             ev->accept();
             return true;
 
@@ -495,8 +529,8 @@ bool SmoothScroller::handleWheel(QWheelEvent *ev) {
         default:
             // Non-Wayland touchpad driver that omits ScrollBegin/ScrollEnd:
             // track 1:1 and fall back to a short release timer only if phases were never seen.
-            if (std::abs(screenDy) > 0.0) {
-                handleTouchpadDelta(screenDy, true);
+            if (hasDelta) {
+                handleTouchpadDelta(screenDx, screenDy, true);
                 if (!m_sawScrollPhase)
                     m_releaseTimer.start();
             }
@@ -506,30 +540,51 @@ bool SmoothScroller::handleWheel(QWheelEvent *ev) {
     }
 
     // Physical mouse wheel: direct, immediate, strictly bounded step with ZERO inertia/coasting.
-    const int angleY = ev->angleDelta().y();
-    if (angleY == 0)
+    int angleX = m_horizontalEnabled ? ev->angleDelta().x() : 0;
+    int angleY = ev->angleDelta().y();
+    if (m_horizontalEnabled && (ev->modifiers() & Qt::ShiftModifier) && angleX == 0 && angleY != 0) {
+        angleX = angleY;
+        angleY = 0;
+    }
+    if (angleX == 0 && angleY == 0)
         return false;
 
     stop();
-    const double stepScreen = (static_cast<double>(angleY) / 120.0) * m_wheelStep;
     emit userScrolled();
-    applyBoundedWheelDelta(stepScreen);
+    if (angleX != 0)
+        applyBoundedDeltaX((static_cast<double>(angleX) / 120.0) * m_wheelStep);
+    if (angleY != 0)
+        applyBoundedWheelDelta((static_cast<double>(angleY) / 120.0) * m_wheelStep);
     ev->accept();
     return true;
 }
 
-void SmoothScroller::handleTouchpadDelta(double screenDy, bool trackVelocity) {
+void SmoothScroller::handleTouchpadDelta(double screenDx, double screenDy, bool trackVelocity) {
     stopMotionTimersOnly();
     emit userScrolled();
-    applyElasticTouchpadDelta(screenDy);
+    if (std::abs(screenDx) > 0.0)
+        applyBoundedDeltaX(screenDx);
+    if (std::abs(screenDy) > 0.0) {
+        if (m_horizontalEnabled)
+            applyBoundedWheelDelta(screenDy);
+        else
+            applyElasticTouchpadDelta(screenDy);
+    }
 
     if (!trackVelocity)
         return;
 
     const qint64 nowMs = m_clock.elapsed();
-    while (!m_samples.isEmpty() && (nowMs - m_samples.first().timeMs) > kVelocityWindowMs)
-        m_samples.removeFirst();
-    m_samples.push_back({nowMs, screenDy});
+    if (std::abs(screenDy) > 0.0) {
+        while (!m_samples.isEmpty() && (nowMs - m_samples.first().timeMs) > kVelocityWindowMs)
+            m_samples.removeFirst();
+        m_samples.push_back({nowMs, screenDy});
+    }
+    if (m_horizontalEnabled && std::abs(screenDx) > 0.0) {
+        while (!m_samplesX.isEmpty() && (nowMs - m_samplesX.first().timeMs) > kVelocityWindowMs)
+            m_samplesX.removeFirst();
+        m_samplesX.push_back({nowMs, screenDx});
+    }
 }
 
 void SmoothScroller::onTouchpadReleaseFallback() {
@@ -537,32 +592,32 @@ void SmoothScroller::onTouchpadReleaseFallback() {
         beginTouchpadRelease();
 }
 
-double SmoothScroller::computeReleaseVelocity() const {
-    if (m_samples.isEmpty())
+double SmoothScroller::computeReleaseVelocity(const QVector<VelocitySample> &samples) const {
+    if (samples.isEmpty())
         return 0.0;
 
     const qint64 nowMs = m_clock.elapsed();
-    const qint64 lastMs = m_samples.last().timeMs;
+    const qint64 lastMs = samples.last().timeMs;
     if ((nowMs - lastMs) > kMaxReleaseGapMs)
         return 0.0;
 
-    const double lastDir = (m_samples.last().screenDy >= 0.0) ? 1.0 : -1.0;
+    const double lastDir = (samples.last().screenDelta >= 0.0) ? 1.0 : -1.0;
 
-    double totalDy = 0.0;
+    double totalDelta = 0.0;
     qint64 firstMs = lastMs;
     double peakInstVel = 0.0;
     qint64 prevMs = -1;
 
-    for (const auto &s : m_samples) {
+    for (const auto &s : samples) {
         if ((lastMs - s.timeMs) > kVelocityWindowMs)
             continue;
-        if (s.screenDy * lastDir < 0.0)
+        if (s.screenDelta * lastDir < 0.0)
             continue;
-        totalDy += s.screenDy;
+        totalDelta += s.screenDelta;
         firstMs = std::min(firstMs, s.timeMs);
         if (prevMs >= 0) {
             const double dtSec = std::max(0.006, static_cast<double>(s.timeMs - prevMs) / 1000.0);
-            const double inst = s.screenDy / dtSec;
+            const double inst = s.screenDelta / dtSec;
             if (std::abs(inst) > std::abs(peakInstVel))
                 peakInstVel = inst;
         }
@@ -570,7 +625,7 @@ double SmoothScroller::computeReleaseVelocity() const {
     }
 
     const double spanSec = std::max(0.016, static_cast<double>(lastMs - firstMs) / 1000.0);
-    const double avgVel = totalDy / spanSec;
+    const double avgVel = totalDelta / spanSec;
     const double blended = (std::abs(peakInstVel) > 0.0)
                              ? (0.65 * avgVel + 0.35 * peakInstVel)
                              : avgVel;
@@ -579,27 +634,31 @@ double SmoothScroller::computeReleaseVelocity() const {
 
 void SmoothScroller::beginTouchpadRelease() {
     m_releaseTimer.stop();
-    const double vel = m_receivedNativeMomentum ? 0.0 : computeReleaseVelocity();
+    const double velY = m_receivedNativeMomentum ? 0.0 : computeReleaseVelocity(m_samples);
+    const double velX = (!m_receivedNativeMomentum && m_horizontalEnabled) ? computeReleaseVelocity(m_samplesX) : 0.0;
     m_samples.clear();
+    m_samplesX.clear();
 
     if (m_debug) {
-        std::fprintf(stderr, "[SmoothScroller] release vel=%.1f over=%.1f\n",
-                     vel, m_overscrollScreenPx);
+        std::fprintf(stderr, "[SmoothScroller] release vel=(%.1f, %.1f) over=%.1f\n",
+                     velX, velY, m_overscrollScreenPx);
     }
 
     if (std::abs(m_overscrollScreenPx) > 0.25) {
         m_coasting = false;
         m_springing = true;
-        m_velocityScreenPx = vel * 0.35;
+        m_velocityScreenPx = velY * 0.35;
+        m_velocityScreenPxX = 0.0;
         m_frameTimer.restart();
         startTimer();
         return;
     }
 
-    if (!m_receivedNativeMomentum && std::abs(vel) >= kMinCoastVelocity) {
+    if (!m_receivedNativeMomentum && std::hypot(velX, velY) >= kMinCoastVelocity) {
         m_coasting = true;
         m_springing = false;
-        m_velocityScreenPx = vel;
+        m_velocityScreenPx = velY;
+        m_velocityScreenPxX = velX;
         m_frameTimer.restart();
         startTimer();
         return;
@@ -616,6 +675,17 @@ bool SmoothScroller::scrollBounds(double &minY, double &maxY) const {
     const double viewHeight = m_target->height();
     minY = originY;
     maxY = std::max(originY, originY + contentHeight - viewHeight);
+    return true;
+}
+
+bool SmoothScroller::scrollBoundsX(double &minX, double &maxX) const {
+    if (!m_target)
+        return false;
+    const double originX = m_target->property("originX").toDouble();
+    const double contentWidth = m_target->property("contentWidth").toDouble();
+    const double viewWidth = m_target->width();
+    minX = originX;
+    maxX = std::max(originX, originX + contentWidth - viewWidth);
     return true;
 }
 
@@ -696,6 +766,27 @@ bool SmoothScroller::applyBoundedWheelDelta(double screenDy) {
     return !(hitTop || hitBottom);
 }
 
+bool SmoothScroller::applyBoundedDeltaX(double screenDx) {
+    if (!m_target || std::abs(screenDx) < 1e-6)
+        return true;
+
+    double minX = 0.0;
+    double maxX = 0.0;
+    if (!scrollBoundsX(minX, maxX) || maxX <= minX + 0.5)
+        return false;
+
+    const double scale = std::max<double>(0.1, m_contentScale);
+    const double currentX = m_target->property("contentX").toDouble();
+    const double unclamped = currentX - screenDx / scale;
+    const double clamped = std::clamp(unclamped, minX, maxX);
+    if (std::abs(clamped - currentX) > 1e-4)
+        m_target->setProperty("contentX", clamped);
+
+    const bool hitLeft = (unclamped < minX - 0.5) && (clamped <= minX + 0.5);
+    const bool hitRight = (unclamped > maxX + 0.5) && (clamped >= maxX - 0.5);
+    return !(hitLeft || hitRight);
+}
+
 void SmoothScroller::setOverscrollInternal(double screenPx) {
     const double clean = (std::abs(screenPx) < 1e-4) ? 0.0 : screenPx;
     if (qFuzzyCompare(m_overscrollScreenPx + 1.0, clean + 1.0))
@@ -762,6 +853,30 @@ void SmoothScroller::onTick() {
 
     // 2. Chrome-like kinetic touchpad coasting (with elastic bounce when hitting edges).
     if (m_coasting) {
+        const double decay = std::exp(-kCoastFriction * dt);
+
+        if (m_horizontalEnabled) {
+            if (std::abs(m_velocityScreenPxX) >= 1.0) {
+                if (!applyBoundedDeltaX(m_velocityScreenPxX * dt))
+                    m_velocityScreenPxX = 0.0;
+                else
+                    m_velocityScreenPxX *= decay;
+            } else {
+                m_velocityScreenPxX = 0.0;
+            }
+            if (std::abs(m_velocityScreenPx) >= 1.0) {
+                if (!applyBoundedWheelDelta(m_velocityScreenPx * dt))
+                    m_velocityScreenPx = 0.0;
+                else
+                    m_velocityScreenPx *= decay;
+            } else {
+                m_velocityScreenPx = 0.0;
+            }
+            if (std::hypot(m_velocityScreenPxX, m_velocityScreenPx) < kStopCoastVelocity)
+                stop();
+            return;
+        }
+
         double minY = 0.0;
         double maxY = 0.0;
         if (!scrollBounds(minY, maxY)) {
@@ -786,7 +901,7 @@ void SmoothScroller::onTick() {
         }
 
         m_target->setProperty("contentY", desiredY);
-        m_velocityScreenPx *= std::exp(-kCoastFriction * dt);
+        m_velocityScreenPx *= decay;
         if (std::abs(m_velocityScreenPx) < kStopCoastVelocity)
             stop();
         return;

@@ -19,6 +19,7 @@ class SmoothScroller : public QObject {
     Q_PROPERTY(QQuickItem *target READ target WRITE setTarget NOTIFY targetChanged)
     Q_PROPERTY(QQuickItem *hitArea READ hitArea WRITE setHitArea NOTIFY hitAreaChanged)
     Q_PROPERTY(bool enabled READ enabled WRITE setEnabled NOTIFY enabledChanged)
+    Q_PROPERTY(bool horizontalEnabled READ horizontalEnabled WRITE setHorizontalEnabled NOTIFY horizontalEnabledChanged)
     Q_PROPERTY(qreal contentScale READ contentScale WRITE setContentScale NOTIFY contentScaleChanged)
     Q_PROPERTY(qreal touchpadGain READ touchpadGain WRITE setTouchpadGain NOTIFY touchpadGainChanged)
     Q_PROPERTY(qreal wheelStep READ wheelStep WRITE setWheelStep NOTIFY wheelStepChanged)
@@ -37,6 +38,9 @@ public:
 
     bool enabled() const { return m_enabled; }
     void setEnabled(bool enabled);
+
+    bool horizontalEnabled() const { return m_horizontalEnabled; }
+    void setHorizontalEnabled(bool enabled);
 
     qreal contentScale() const { return m_contentScale; }
     void setContentScale(qreal scale);
@@ -58,6 +62,7 @@ signals:
     void targetChanged();
     void hitAreaChanged();
     void enabledChanged();
+    void horizontalEnabledChanged();
     void contentScaleChanged();
     void touchpadGainChanged();
     void wheelStepChanged();
@@ -77,19 +82,22 @@ private slots:
 private:
     struct VelocitySample {
         qint64 timeMs = 0;
-        double screenDy = 0.0;
+        double screenDelta = 0.0;
     };
 
     bool hitTestTarget(const QPointF &scenePos) const;
     bool isTouchpadEvent(const QWheelEvent *ev) const;
     double rawTouchpadScreenDelta(const QWheelEvent *ev) const;
+    double rawTouchpadScreenDeltaX(const QWheelEvent *ev) const;
     bool handleWheel(QWheelEvent *ev);
-    void handleTouchpadDelta(double screenDy, bool trackVelocity);
+    void handleTouchpadDelta(double screenDx, double screenDy, bool trackVelocity);
     void beginTouchpadRelease();
-    double computeReleaseVelocity() const;
+    double computeReleaseVelocity(const QVector<VelocitySample> &samples) const;
     bool scrollBounds(double &minY, double &maxY) const;
+    bool scrollBoundsX(double &minX, double &maxX) const;
     void applyElasticTouchpadDelta(double screenDy);
     bool applyBoundedWheelDelta(double screenDy);
+    bool applyBoundedDeltaX(double screenDx);
     void setOverscrollInternal(double screenPx);
     void clampToBoundsNow();
     void startTimer();
@@ -99,6 +107,7 @@ private:
     QPointer<QQuickItem> m_hitArea;
     QPointer<QQuickWindow> m_window;
     bool m_enabled = true;
+    bool m_horizontalEnabled = false;
     qreal m_contentScale = 1.0;
     qreal m_touchpadGain = 2.8;
     qreal m_wheelStep = 120.0;
@@ -110,11 +119,13 @@ private:
     QElapsedTimer m_frameTimer;
 
     QVector<VelocitySample> m_samples;
+    QVector<VelocitySample> m_samplesX;
     bool m_sawScrollPhase = false;
     bool m_gestureActive = false;
     bool m_receivedNativeMomentum = false;
     bool m_coasting = false;
     bool m_springing = false;
     double m_velocityScreenPx = 0.0;   // Screen px/s (+ = content moves down / toward top)
+    double m_velocityScreenPxX = 0.0;  // Screen px/s (+ = content moves right / toward left)
     double m_overscrollScreenPx = 0.0; // Screen px past boundary (+ = past top, - = past bottom)
 };
