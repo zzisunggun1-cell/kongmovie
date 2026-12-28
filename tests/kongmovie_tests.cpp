@@ -1610,10 +1610,18 @@ private slots:
         const QPoint dclickPt = gridArea->mapToScene(QPointF(160, 140)).toPoint();
         QTest::mouseDClick(window, Qt::LeftButton, Qt::NoModifier, dclickPt);
         QTRY_COMPARE(backend.noteCount(), 1);
+        QCOMPARE(backend.noteModel()->data(backend.noteModel()->index(0), NoteModel::WidthRole).toDouble(), 300.0);
+        QQuickItem *noteTitle0 = nullptr;
+        QTRY_VERIFY((noteTitle0 = item(corkPane, "noteTitle_0")) != nullptr);
+        QTRY_VERIFY(noteTitle0->property("activeFocus").toBool());
+        typeText("Act 1");
+        QTest::keyClick(window, Qt::Key_Return);
         QQuickItem *noteBody0 = nullptr;
         QTRY_VERIFY((noteBody0 = item(corkPane, "noteBody_0")) != nullptr);
         QTRY_VERIFY(noteBody0->property("activeFocus").toBool());
         typeText("Sticky idea");
+        QTRY_COMPARE(backend.noteModel()->data(backend.noteModel()->index(0), NoteModel::TitleRole).toString(),
+                     QString("Act 1"));
         QTRY_COMPARE(backend.noteModel()->data(backend.noteModel()->index(0), NoteModel::BodyRole).toString(),
                      QString("Sticky idea"));
         clickItem(corkBtn);

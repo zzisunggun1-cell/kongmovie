@@ -20,7 +20,7 @@ Rectangle {
     readonly property var paletteColors: ["#FFF3A8", "#FFD1DC", "#CBE8FF", "#CCF3D8", "#E6D6FF"]
 
     function createNoteAt(x, y) {
-        const nx = Math.max(12, x - 100)
+        const nx = Math.max(12, x - 150)
         const ny = Math.max(12, y - 24)
         pane.focusNextCreated = true
         backend.addNote(nx, ny)
@@ -274,7 +274,7 @@ Rectangle {
                             bodyEdit.text = noteBody
                             syncing = false
                             if (pane.focusNextCreated)
-                                Qt.callLater(() => bodyEdit.forceActiveFocus())
+                                Qt.callLater(() => titleInput.forceActiveFocus())
                         }
 
                         ColumnLayout {
@@ -501,8 +501,8 @@ Rectangle {
                                     if (!pressed)
                                         return
                                     const pt = mapToItem(canvasRoot, mouse.x, mouse.y)
-                                    card.width = Math.max(150, Math.min(420, startW + (pt.x - startX)))
-                                    card.height = Math.max(110, Math.min(380, startH + (pt.y - startY)))
+                                    card.width = Math.max(150, Math.min(540, startW + (pt.x - startX)))
+                                    card.height = Math.max(110, Math.min(440, startH + (pt.y - startY)))
                                 }
                                 onReleased: backend.resizeNote(card.noteId, card.width, card.height)
                             }

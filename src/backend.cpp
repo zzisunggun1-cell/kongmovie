@@ -301,8 +301,8 @@ bool NoteModel::resizeNote(const QString &id, double width, double height) {
     const int row = indexOf(id);
     if (row < 0)
         return false;
-    const double nw = std::clamp(width, 150.0, 420.0);
-    const double nh = std::clamp(height, 110.0, 380.0);
+    const double nw = std::clamp(width, 150.0, 540.0);
+    const double nh = std::clamp(height, 110.0, 440.0);
     if (std::abs(m_notes[row].width - nw) < 0.5 && std::abs(m_notes[row].height - nh) < 0.5)
         return false;
     m_notes[row].width = nw;
@@ -718,8 +718,8 @@ void Backend::loadNotesForFile(const QString &scriptPath) {
                     card.id = QStringLiteral("note_%1").arg(loaded.size() + 1);
                 card.x = std::max(8.0, o.value(QStringLiteral("x")).toDouble(24.0));
                 card.y = std::max(8.0, o.value(QStringLiteral("y")).toDouble(24.0));
-                card.width = std::clamp(o.value(QStringLiteral("width")).toDouble(200.0), 150.0, 420.0);
-                card.height = std::clamp(o.value(QStringLiteral("height")).toDouble(156.0), 110.0, 380.0);
+                card.width = std::clamp(o.value(QStringLiteral("width")).toDouble(300.0), 150.0, 540.0);
+                card.height = std::clamp(o.value(QStringLiteral("height")).toDouble(156.0), 110.0, 440.0);
                 card.title = o.value(QStringLiteral("title")).toString();
                 card.body = o.value(QStringLiteral("body")).toString();
                 card.color = o.value(QStringLiteral("color")).toString(QStringLiteral("#FFF3A8"));

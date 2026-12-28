@@ -55,7 +55,7 @@ struct NoteCard {
     QString id;
     double x = 24.0;
     double y = 24.0;
-    double width = 200.0;
+    double width = 300.0;
     double height = 156.0;
     QString title;
     QString body;
