@@ -33,9 +33,10 @@ ApplicationWindow {
 
     component PopupFrame: Rectangle {
         color: theme.background
-        border.color: theme.light ? Qt.rgba(0, 0, 0, 0.22) : Qt.rgba(1, 1, 1, 0.14)
+        border.color: theme.light ? Qt.rgba(0, 0, 0, 0.24) : Qt.rgba(1, 1, 1, 0.16)
         border.width: 1
         radius: theme.radius
+        antialiasing: true
 
         Rectangle {
             anchors.fill: parent
@@ -43,6 +44,7 @@ ApplicationWindow {
             anchors.topMargin: -9
             anchors.bottomMargin: -15
             radius: parent.radius + 10
+            antialiasing: true
             color: theme.light ? Qt.rgba(0, 0, 0, 0.045) : Qt.rgba(0, 0, 0, 0.14)
             z: -3
         }
@@ -52,6 +54,7 @@ ApplicationWindow {
             anchors.topMargin: -4
             anchors.bottomMargin: -8
             radius: parent.radius + 5
+            antialiasing: true
             color: theme.light ? Qt.rgba(0, 0, 0, 0.08) : Qt.rgba(0, 0, 0, 0.24)
             z: -2
         }
@@ -61,8 +64,23 @@ ApplicationWindow {
             anchors.topMargin: -1
             anchors.bottomMargin: -3
             radius: parent.radius + 2
+            antialiasing: true
             color: theme.light ? Qt.rgba(0, 0, 0, 0.13) : Qt.rgba(0, 0, 0, 0.38)
             z: -1
+        }
+    }
+
+    component AppDialog: Dialog {
+        anchors.centerIn: Overlay.overlay
+        modal: true
+        dim: false
+        Material.roundedScale: theme.radius
+        background: PopupFrame {}
+        Component.onCompleted: {
+            if (header && header.background)
+                header.background.visible = false
+            if (footer && footer.background)
+                footer.background.visible = false
         }
     }
 
@@ -1687,25 +1705,19 @@ ApplicationWindow {
     }
 
     // Synopsis & Character Profiles dialog
-    Dialog {
+    AppDialog {
         id: synopsisDialog
         objectName: "synopsisDialog"
-        anchors.centerIn: Overlay.overlay
         width: Math.min(740, win.width - 64)
         height: Math.min(580, win.height - 80)
-        modal: true
-        dim: false
         title: qsTr("Synopsis")
         standardButtons: Dialog.Save | Dialog.Cancel
-        Material.roundedScale: theme.radius
         property int activeTab: 0 // 0 = Plot, 1 = Characters
         property int focusNewCardIndex: -1
 
         ListModel {
             id: charProfileModel
         }
-
-        background: PopupFrame {}
 
         onOpened: {
             synopsisArea.text = backend.synopsis
@@ -2296,17 +2308,12 @@ ApplicationWindow {
     }
 
     // Title Page metadata dialog
-    Dialog {
+    AppDialog {
         id: titleDialog
         objectName: "titleDialog"
-        anchors.centerIn: Overlay.overlay
         width: 440
-        modal: true
-        dim: false
         title: qsTr("Title Page")
         standardButtons: Dialog.Ok | Dialog.Cancel
-        Material.roundedScale: theme.radius
-        background: PopupFrame {}
 
         onOpened: {
             titleField.text = backend.scriptTitle
@@ -2354,17 +2361,12 @@ ApplicationWindow {
     }
 
     // Unsaved changes guard (dismissing cancels safely without losing work).
-    Dialog {
+    AppDialog {
         id: unsavedDialog
         objectName: "unsavedDialog"
-        anchors.centerIn: Overlay.overlay
         width: 420
-        modal: true
-        dim: false
         title: qsTr("Unsaved changes")
         standardButtons: Dialog.Save | Dialog.Discard | Dialog.Cancel
-        Material.roundedScale: theme.radius
-        background: PopupFrame {}
 
         onAccepted: {
             backend.saveWithDialog()
