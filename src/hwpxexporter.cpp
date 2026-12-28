@@ -238,19 +238,20 @@ enum ParaPrId {
     ParaKoreanPaired = 9,
 };
 
-QString buildCharPrXml(int id, int heightHwp, bool bold, bool italic, const QString &textColor) {
+QString buildCharPrXml(int id, int heightHwp, bool bold, bool italic, const QString &textColor, int fontId = 0) {
     QString xml;
     xml += QStringLiteral(
                "      <hh:charPr id=\"%1\" height=\"%2\" textColor=\"%3\" shadeColor=\"none\" "
                "useFontSpace=\"0\" useKerning=\"0\" symMark=\"NONE\" borderFillIDRef=\"2\">\n"
-               "        <hh:fontRef hangul=\"0\" latin=\"0\" hanja=\"0\" japanese=\"0\" other=\"0\" symbol=\"0\" user=\"0\"/>\n"
+               "        <hh:fontRef hangul=\"%4\" latin=\"%4\" hanja=\"%4\" japanese=\"%4\" other=\"%4\" symbol=\"%4\" user=\"%4\"/>\n"
                "        <hh:ratio hangul=\"100\" latin=\"100\" hanja=\"100\" japanese=\"100\" other=\"100\" symbol=\"100\" user=\"100\"/>\n"
                "        <hh:spacing hangul=\"0\" latin=\"0\" hanja=\"0\" japanese=\"0\" other=\"0\" symbol=\"0\" user=\"0\"/>\n"
                "        <hh:relSz hangul=\"100\" latin=\"100\" hanja=\"100\" japanese=\"100\" other=\"100\" symbol=\"100\" user=\"100\"/>\n"
                "        <hh:offset hangul=\"0\" latin=\"0\" hanja=\"0\" japanese=\"0\" other=\"0\" symbol=\"0\" user=\"0\"/>\n")
                .arg(id)
                .arg(heightHwp)
-               .arg(textColor);
+               .arg(textColor)
+               .arg(fontId);
     if (bold)
         xml += QStringLiteral("        <hh:bold/>\n");
     if (italic)
@@ -345,17 +346,23 @@ QString buildHeaderXml(const Screenplay::Document &doc, double baseFontPt) {
 
     const QString hangulFont = korean ? QStringLiteral("함초롬바탕") : QStringLiteral("함초롬돋움");
     const QString latinFont = korean ? QStringLiteral("함초롬바탕") : QStringLiteral("Courier New");
-    const QString familyType = korean ? QStringLiteral("FCAT_MYUNGJO") : QStringLiteral("FCAT_GOTHIC");
+    const QString bodyFamily = korean ? QStringLiteral("FCAT_MYUNGJO") : QStringLiteral("FCAT_GOTHIC");
+    const QString titleHangulFont = QStringLiteral("함초롬돋움");
+    const QString titleLatinFont = korean ? QStringLiteral("함초롬돋움") : QStringLiteral("Courier New");
 
-    auto fontFaceGroup = [&](const QString &lang, const QString &face) {
+    auto fontFaceGroup = [&](const QString &lang, const QString &bodyFace, const QString &titleFace) {
         return QStringLiteral(
-                   "      <hh:fontface lang=\"%1\" fontCnt=\"1\">\n"
+                   "      <hh:fontface lang=\"%1\" fontCnt=\"2\">\n"
                    "        <hh:font id=\"0\" face=\"%2\" type=\"TTF\" isEmbedded=\"0\">\n"
                    "          <hh:typeInfo familyType=\"%3\" weight=\"6\" proportion=\"4\" contrast=\"0\" "
                    "strokeVariation=\"1\" armStyle=\"1\" letterform=\"1\" midline=\"1\" xHeight=\"1\"/>\n"
                    "        </hh:font>\n"
+                   "        <hh:font id=\"1\" face=\"%4\" type=\"TTF\" isEmbedded=\"0\">\n"
+                   "          <hh:typeInfo familyType=\"FCAT_GOTHIC\" weight=\"6\" proportion=\"4\" contrast=\"0\" "
+                   "strokeVariation=\"1\" armStyle=\"1\" letterform=\"1\" midline=\"1\" xHeight=\"1\"/>\n"
+                   "        </hh:font>\n"
                    "      </hh:fontface>\n")
-            .arg(lang, xmlEscape(face), familyType);
+            .arg(lang, xmlEscape(bodyFace), bodyFamily, xmlEscape(titleFace));
     };
 
     QString xml = QStringLiteral(
@@ -380,13 +387,13 @@ QString buildHeaderXml(const Screenplay::Document &doc, double baseFontPt) {
         "  <hh:refList>\n"
         "    <hh:fontfaces itemCnt=\"7\">\n");
 
-    xml += fontFaceGroup(QStringLiteral("HANGUL"), hangulFont);
-    xml += fontFaceGroup(QStringLiteral("LATIN"), latinFont);
-    xml += fontFaceGroup(QStringLiteral("HANJA"), hangulFont);
-    xml += fontFaceGroup(QStringLiteral("JAPANESE"), hangulFont);
-    xml += fontFaceGroup(QStringLiteral("OTHER"), latinFont);
-    xml += fontFaceGroup(QStringLiteral("SYMBOL"), hangulFont);
-    xml += fontFaceGroup(QStringLiteral("USER"), hangulFont);
+    xml += fontFaceGroup(QStringLiteral("HANGUL"), hangulFont, titleHangulFont);
+    xml += fontFaceGroup(QStringLiteral("LATIN"), latinFont, titleLatinFont);
+    xml += fontFaceGroup(QStringLiteral("HANJA"), hangulFont, titleHangulFont);
+    xml += fontFaceGroup(QStringLiteral("JAPANESE"), hangulFont, titleHangulFont);
+    xml += fontFaceGroup(QStringLiteral("OTHER"), latinFont, titleLatinFont);
+    xml += fontFaceGroup(QStringLiteral("SYMBOL"), hangulFont, titleHangulFont);
+    xml += fontFaceGroup(QStringLiteral("USER"), hangulFont, titleHangulFont);
 
     xml += QStringLiteral(
         "    </hh:fontfaces>\n"
@@ -429,8 +436,8 @@ QString buildHeaderXml(const Screenplay::Document &doc, double baseFontPt) {
     xml += buildCharPrXml(CharCharacter, ptToHwp(charBox.fontPt), charBox.bold, false, QStringLiteral("#000000"));
     xml += buildCharPrXml(CharParen, ptToHwp(parenBox.fontPt), false, parenBox.italic, QStringLiteral("#444444"));
     xml += buildCharPrXml(CharTransition, ptToHwp(transBox.fontPt), transBox.bold, false, QStringLiteral("#000000"));
-    xml += buildCharPrXml(CharTitleMain, ptToHwp(24.0), true, false, QStringLiteral("#000000"));
-    xml += buildCharPrXml(CharTitleMeta, ptToHwp(11.0), false, false, QStringLiteral("#333333"));
+    xml += buildCharPrXml(CharTitleMain, ptToHwp(24.0), true, false, QStringLiteral("#000000"), 1);
+    xml += buildCharPrXml(CharTitleMeta, ptToHwp(11.0), false, false, QStringLiteral("#333333"), 1);
 
     const int koreanDlgTab100 = ptToHwp(dlgBox.leftPt);
     const int koreanDlgTab200 = koreanDlgTab100 * 2;
