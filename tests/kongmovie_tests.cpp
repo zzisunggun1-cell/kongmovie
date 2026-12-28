@@ -24,6 +24,7 @@
 
 #include "backend.h"
 #include "filepicker.h"
+#include "hwpxexporter.h"
 #include "screenplay.h"
 #include "screenplayprinter.h"
 #include "smoothscroller.h"
@@ -176,6 +177,9 @@ public:
         callback(nextPath, nextError);
     }
     void exportPdf(const QString &, const QString &, const QString &, Callback callback) override {
+        callback(nextPath, nextError);
+    }
+    void exportHwpx(const QString &, const QString &, const QString &, Callback callback) override {
         callback(nextPath, nextError);
     }
 };
@@ -1052,6 +1056,45 @@ private slots:
         QVERIFY(usBytes.size() > 1500);
     }
 
+    void exportsValidHwpxForBothFormats() {
+        QTemporaryDir dir;
+        FakeFilePicker picker;
+        Backend backend(&picker, Screenplay::FormatStyle::Korean);
+        const QString koFountain = dir.filePath("ko.fountain");
+        QVERIFY(write(koFountain,
+                      "Title: 새벽 첫차\n"
+                      "Credit: 각본\n"
+                      "Author: 홍길동\n"
+                      "Format: korean\n\n"
+                      "S#1. 터미널 대합실 (새벽)\n\n"
+                      "형광등이 깜빡거린다.\n\n"
+                      "@민수\n"
+                      "(낮게)\n"
+                      "이제 출발해요.\n\n"
+                      "CUT TO:\n"));
+        QVERIFY(backend.loadFromFile(koFountain));
+
+        const QString koHwpxPath = dir.filePath("ko.hwpx");
+        QVERIFY(backend.exportHwpxToFile(koHwpxPath));
+        QFile koHwpx(koHwpxPath);
+        QVERIFY(koHwpx.open(QIODevice::ReadOnly));
+        const QByteArray bytes = koHwpx.readAll();
+        // Standard PKZIP header with `mimetype` stored uncompressed as entry 0.
+        QVERIFY(bytes.startsWith("PK\x03\x04"));
+        QCOMPARE(bytes.mid(30, 8), QByteArray("mimetype"));
+        QCOMPARE(bytes.mid(38, 19), QByteArray("application/hwp+zip"));
+        QVERIFY(bytes.contains("Contents/header.xml"));
+        QVERIFY(bytes.contains("Contents/section0.xml"));
+        QVERIFY(bytes.contains("Contents/content.hpf"));
+        QVERIFY(bytes.contains("version.xml"));
+
+        // Hollywood format export also succeeds via dialog picker & appends .hwpx.
+        backend.setFormat(static_cast<int>(Screenplay::FormatStyle::Hollywood));
+        picker.nextPath = dir.filePath("hollywood_out");
+        backend.exportHwpxWithDialog();
+        QVERIFY(QFileInfo::exists(dir.filePath("hollywood_out.hwpx")));
+    }
+
     void fakePickerReportsErrorsAndLoadsFiles() {
         QTemporaryDir dir;
         const QString path = dir.filePath("sample.fountain");
@@ -1325,9 +1368,10 @@ private slots:
         window->requestActivate();
         QVERIFY(QTest::qWaitForWindowActive(window));
 
-        // Verify highlighted button caption uses accentForeground.
+        // Verify highlighted button caption uses accentForeground and HWPX button exists.
         auto *pdfBtn = item(window->contentItem(), "exportPdfBtn");
-        QVERIFY(pdfBtn);
+        auto *hwpxBtn = item(window->contentItem(), "exportHwpxBtn");
+        QVERIFY(pdfBtn && hwpxBtn);
         QCOMPARE(pdfBtn->property("contentItem").value<QQuickItem *>()->property("color").value<QColor>(),
                  theme.accentForeground());
 

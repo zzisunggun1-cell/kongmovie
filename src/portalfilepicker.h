@@ -23,6 +23,8 @@ public:
                     Callback callback) override;
     void exportPdf(const QString &title, const QString &suggestedName, const QString &filterLabel,
                    Callback callback) override;
+    void exportHwpx(const QString &title, const QString &suggestedName, const QString &filterLabel,
+                    Callback callback) override;
 
 private slots:
     void onPortalResponse(uint response, const QVariantMap &results);

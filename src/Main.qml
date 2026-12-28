@@ -120,6 +120,7 @@ ApplicationWindow {
     Shortcut { sequence: "Ctrl+S"; onActivated: backend.saveWithDialog() }
     Shortcut { sequence: "Ctrl+Shift+S"; onActivated: backend.saveAsWithDialog() }
     Shortcut { sequence: "Ctrl+E"; onActivated: backend.exportPdfWithDialog() }
+    Shortcut { sequence: "Ctrl+Shift+E"; onActivated: backend.exportHwpxWithDialog() }
     Shortcut { sequences: ["Ctrl+P", "Ctrl+Shift+P"]; onActivated: win.mode = (win.mode === 0 ? 1 : 0) }
     Shortcut { sequence: "Ctrl+Shift+F"; onActivated: backend.toggleFormat() }
     Shortcut { sequence: "Ctrl+B"; onActivated: win.showNavigator = !win.showNavigator }
@@ -689,6 +690,40 @@ ApplicationWindow {
                             font.pixelSize: 12
                             font.bold: true
                             color: theme.accentForeground
+                            horizontalAlignment: Text.AlignHCenter
+                            verticalAlignment: Text.AlignVCenter
+                        }
+                    }
+                    Button {
+                        id: hwpxBtn
+                        objectName: "exportHwpxBtn"
+                        implicitHeight: 30
+                        leftPadding: 11
+                        rightPadding: 11
+                        topPadding: 0
+                        bottomPadding: 0
+                        Material.roundedScale: theme.radius
+                        focusPolicy: Qt.NoFocus
+                        text: qsTr("HWPX")
+                        onClicked: backend.exportHwpxWithDialog()
+                        ToolTip.visible: hovered
+                        ToolTip.delay: 400
+                        ToolTip.text: qsTr("Export Hangul document (Ctrl+Shift+E)")
+                        background: Rectangle {
+                            implicitHeight: 30
+                            radius: Math.min(4, theme.radius)
+                            color: hwpxBtn.pressed
+                                   ? Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.14)
+                                   : (hwpxBtn.hovered
+                                      ? Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.08)
+                                      : theme.background)
+                            border.color: win.dividerColor
+                        }
+                        contentItem: Label {
+                            text: hwpxBtn.text
+                            font.pixelSize: 12
+                            font.bold: true
+                            color: theme.foreground
                             horizontalAlignment: Text.AlignHCenter
                             verticalAlignment: Text.AlignVCenter
                         }
@@ -1502,6 +1537,7 @@ ApplicationWindow {
                     { keys: "Ctrl+T", action: qsTr("Edit title page") },
                     { keys: "Ctrl+N / O / S", action: qsTr("New / Open / Save Fountain file") },
                     { keys: "Ctrl+E", action: qsTr("Export PDF") },
+                    { keys: "Ctrl+Shift+E", action: qsTr("Export HWPX") },
                     { keys: "Ctrl+A", action: qsTr("Select entire screenplay") },
                     { keys: "Ctrl+Z / Shift+Z", action: qsTr("Undo / Redo") },
                     { keys: "F1 / Ctrl+?", action: qsTr("Show or hide shortcuts") },

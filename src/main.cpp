@@ -63,6 +63,8 @@ int main(int argc, char *argv[]) {
     parser.addVersionOption();
     QCommandLineOption exportPdfOption("export-pdf", "Export the input screenplay directly to a PDF file.", "output");
     parser.addOption(exportPdfOption);
+    QCommandLineOption exportHwpxOption("export-hwpx", "Export the input screenplay directly to an HWPX file.", "output");
+    parser.addOption(exportHwpxOption);
     parser.addPositionalArgument("file", "Optional .fountain screenplay to open.");
     parser.process(app);
 
@@ -84,7 +86,7 @@ int main(int argc, char *argv[]) {
     const QStringList args = parser.positionalArguments();
     if (!args.isEmpty() && QFileInfo::exists(args.first())) {
         backend.loadFromFile(args.first());
-    } else if (!parser.isSet(exportPdfOption)) {
+    } else if (!parser.isSet(exportPdfOption) && !parser.isSet(exportHwpxOption)) {
         const QString last = backend.lastFilePath();
         if (!last.isEmpty() && QFileInfo::exists(last))
             backend.loadFromFile(last);
@@ -96,6 +98,14 @@ int main(int argc, char *argv[]) {
             return 1;
         }
         return backend.exportPdfToFile(parser.value(exportPdfOption)) ? 0 : 1;
+    }
+
+    if (parser.isSet(exportHwpxOption)) {
+        if (args.isEmpty() || !QFileInfo::exists(args.first())) {
+            fprintf(stderr, "kongmovie: input .fountain file required for --export-hwpx\n");
+            return 1;
+        }
+        return backend.exportHwpxToFile(parser.value(exportHwpxOption)) ? 0 : 1;
     }
 
     backend.startSpellChecker();

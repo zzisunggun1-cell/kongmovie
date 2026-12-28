@@ -174,10 +174,12 @@ public:
     Q_INVOKABLE bool loadFromFile(const QString &path);
     Q_INVOKABLE bool saveToFile(const QString &path);
     Q_INVOKABLE bool exportPdfToFile(const QString &path);
+    Q_INVOKABLE bool exportHwpxToFile(const QString &path);
     Q_INVOKABLE void openWithDialog();
     Q_INVOKABLE void saveWithDialog();
     Q_INVOKABLE void saveAsWithDialog();
     Q_INVOKABLE void exportPdfWithDialog();
+    Q_INVOKABLE void exportHwpxWithDialog();
     Q_INVOKABLE void clearStatus();
     Q_INVOKABLE void refreshTranslations();
 
@@ -241,9 +243,11 @@ private:
         Saved,
         Opened,
         ExportedPdf,
+        ExportedHwpx,
         OpenFailed,
         SaveFailed,
         ExportFailed,
+        HwpxExportFailed,
         DialogError,
         FormatKorean,
         FormatHollywood,

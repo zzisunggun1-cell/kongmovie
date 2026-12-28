@@ -131,6 +131,14 @@ void PortalFilePicker::exportPdf(const QString &title, const QString &suggestedN
     callChooser("SaveFile", title, options, std::move(callback));
 }
 
+void PortalFilePicker::exportHwpx(const QString &title, const QString &suggestedName,
+                                  const QString &filterLabel, Callback callback) {
+    QVariantMap options;
+    options["current_name"] = suggestedName;
+    options["filters"] = makeFilterList(filterLabel, {"*.hwpx"});
+    callChooser("SaveFile", title, options, std::move(callback));
+}
+
 void PortalFilePicker::callChooser(const QString &method, const QString &title,
                                    const QVariantMap &extraOptions, Callback callback) {
     cancelPending();

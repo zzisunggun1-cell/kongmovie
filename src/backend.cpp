@@ -1,4 +1,5 @@
 #include "backend.h"
+#include "hwpxexporter.h"
 #include "portalfilepicker.h"
 
 #include <QClipboard>
@@ -608,12 +609,16 @@ QString Backend::statusMessage() const {
         return tr("Opened %1").arg(m_statusArg);
     case StatusKind::ExportedPdf:
         return tr("Exported PDF to %1").arg(m_statusArg);
+    case StatusKind::ExportedHwpx:
+        return tr("Exported HWPX to %1").arg(m_statusArg);
     case StatusKind::OpenFailed:
         return tr("Could not open %1").arg(m_statusArg);
     case StatusKind::SaveFailed:
         return tr("Could not save: %1").arg(m_statusArg);
     case StatusKind::ExportFailed:
         return tr("PDF export failed: %1").arg(m_statusArg);
+    case StatusKind::HwpxExportFailed:
+        return tr("HWPX export failed: %1").arg(m_statusArg);
     case StatusKind::DialogError:
         return m_statusArg;
     case StatusKind::FormatKorean:
@@ -749,6 +754,19 @@ bool Backend::exportPdfToFile(const QString &path) {
     return true;
 }
 
+bool Backend::exportHwpxToFile(const QString &path) {
+    if (path.isEmpty())
+        return false;
+    syncDocumentFromModel();
+    QString err;
+    if (!HwpxExporter::exportHwpx(m_doc, path, &err, fontSize(), pageNumberOptions())) {
+        setStatus(StatusKind::HwpxExportFailed, err, true);
+        return false;
+    }
+    setStatus(StatusKind::ExportedHwpx, QFileInfo(path).fileName());
+    return true;
+}
+
 void Backend::openWithDialog() {
     m_picker->openScript(tr("Open Screenplay"), tr("Fountain Screenplay (*.fountain *.txt)"),
                          [this](const QString &path, const QString &error) {
@@ -808,6 +826,26 @@ void Backend::exportPdfWithDialog() {
                                 exportPdfToFile(target);
                             }
                         });
+}
+
+void Backend::exportHwpxWithDialog() {
+    const QString base = m_filePath.isEmpty()
+                           ? (m_doc.titlePage.title.trimmed().isEmpty() ? QString("screenplay")
+                                                                        : m_doc.titlePage.title.trimmed())
+                           : QFileInfo(m_filePath).completeBaseName();
+    m_picker->exportHwpx(tr("Export HWPX"), base + ".hwpx", tr("HWPX Document (*.hwpx)"),
+                         [this](const QString &path, const QString &error) {
+                             if (!error.isEmpty()) {
+                                 setStatus(StatusKind::DialogError, error, true);
+                                 return;
+                             }
+                             if (!path.isEmpty()) {
+                                 QString target = path;
+                                 if (!target.endsWith(".hwpx", Qt::CaseInsensitive))
+                                     target += ".hwpx";
+                                 exportHwpxToFile(target);
+                             }
+                         });
 }
 
 void Backend::clearStatus() {

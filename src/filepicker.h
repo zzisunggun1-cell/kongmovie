@@ -21,4 +21,6 @@ public:
                             Callback callback) = 0;
     virtual void exportPdf(const QString &title, const QString &suggestedName, const QString &filterLabel,
                            Callback callback) = 0;
+    virtual void exportHwpx(const QString &title, const QString &suggestedName, const QString &filterLabel,
+                            Callback callback) = 0;
 };
