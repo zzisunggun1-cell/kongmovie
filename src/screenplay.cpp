@@ -525,6 +525,75 @@ QString normalizeCharacter(const QString &name) {
 }
 
 QStringList suggestCharacters(const QVector<Block> &blocks, const QString &prefix, int excludeBlock) {
+    // Character extensions: typing a space followed by '(' after a character name
+    // (e.g. "MINJI (" or "성규 (") suggests standard and previously used extensions.
+    const qsizetype asciiOpen = prefix.lastIndexOf('(');
+    const qsizetype fullOpen = prefix.lastIndexOf(QChar(0xFF08));
+    const qsizetype openIdx = std::max(asciiOpen, fullOpen);
+    if (openIdx > 0 && prefix[openIdx - 1].isSpace()
+        && !prefix.left(openIdx).trimmed().isEmpty()
+        && prefix.indexOf(')', openIdx) < 0
+        && prefix.indexOf(QChar(0xFF09), openIdx) < 0) {
+        const QString base = prefix.left(openIdx) + "(";
+        const QString tail = prefix.mid(openIdx + 1).trimmed().toLower();
+        auto stripPunct = [](QString s) {
+            s.remove('.');
+            s.remove('\'');
+            s.remove('-');
+            s.remove(' ');
+            return s;
+        };
+        const QString plainTail = stripPunct(tail);
+
+        QStringList candidates;
+        QSet<QString> seen;
+        auto addExt = [&](const QString &ext) {
+            const QString trimmed = ext.trimmed();
+            if (trimmed.isEmpty())
+                return;
+            const QString key = trimmed.toLower();
+            if (seen.contains(key))
+                return;
+            seen.insert(key);
+            candidates.push_back(trimmed);
+        };
+
+        for (const QString &ext : {QStringLiteral("O.S."), QStringLiteral("V.O."), QStringLiteral("CONT'D"),
+                                   QStringLiteral("O.C."), QStringLiteral("FILTER"), QStringLiteral("ON PHONE"),
+                                   QStringLiteral("PRE-LAP"), QStringLiteral("SUBTITLED")}) {
+            addExt(ext);
+        }
+
+        // Also surface any custom character extensions already used in this script.
+        static const QRegularExpression existingExtRe(R"(\s+\(([^)]+)\)\s*$)");
+        for (int i = 0; i < blocks.size(); ++i) {
+            if (i == excludeBlock || blocks[i].type != BlockType::Character)
+                continue;
+            const auto m = existingExtRe.match(blocks[i].text);
+            if (m.hasMatch())
+                addExt(m.captured(1));
+        }
+
+        QStringList prefixMatches;
+        QStringList containsMatches;
+        for (const QString &ext : candidates) {
+            const QString lower = ext.toLower();
+            const QString plain = stripPunct(lower);
+            if (tail.isEmpty()) {
+                prefixMatches.push_back(base + ext + ")");
+            } else if (lower.startsWith(tail) || (!plainTail.isEmpty() && plain.startsWith(plainTail))) {
+                prefixMatches.push_back(base + ext + ")");
+            } else if (lower.contains(tail) || (!plainTail.isEmpty() && plain.contains(plainTail))) {
+                containsMatches.push_back(base + ext + ")");
+            }
+        }
+
+        QStringList results = prefixMatches + containsMatches;
+        if (results.size() > 8)
+            results.resize(8);
+        return results;
+    }
+
     QHash<QString, int> counts;
     QHash<QString, QString> canonical;
     QStringList order;

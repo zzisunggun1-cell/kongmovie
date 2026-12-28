@@ -803,6 +803,18 @@ private slots:
         const QStringList chars = Screenplay::suggestCharacters(blocks, "M");
         QCOMPARE(chars, QStringList{"MINJI"});
 
+        // Character extension suggestions after space + '(' (e.g. O.S., V.O., CONT'D).
+        const QStringList exts = Screenplay::suggestCharacters(blocks, "MINJI (");
+        QVERIFY(exts.contains("MINJI (O.S.)"));
+        QVERIFY(exts.contains("MINJI (V.O.)"));
+        QVERIFY(exts.contains("MINJI (CONT'D)"));
+        // Dot-insensitive filtering ("os" -> "O.S.", "vo" -> "V.O.").
+        QCOMPARE(Screenplay::suggestCharacters(blocks, "성규 (os"), QStringList{"성규 (O.S.)"});
+        QCOMPARE(Screenplay::suggestCharacters(blocks, "성규 (vo"), QStringList{"성규 (V.O.)"});
+        // Closing ')' dismisses extension suggestions; no space before '(' does not trigger them.
+        QVERIFY(Screenplay::suggestCharacters(blocks, "성규 (O.S.)").isEmpty());
+        QVERIFY(!Screenplay::suggestCharacters(blocks, "MINJI(").contains("MINJI (O.S.)"));
+
         const QStringList locs = Screenplay::suggestLocations(blocks, "INT. COF", Screenplay::FormatStyle::Hollywood, 2);
         QCOMPARE(locs, QStringList{"INT. COFFEE SHOP"});
 
@@ -1294,6 +1306,28 @@ private slots:
         QCOMPARE(backend.blockModel()->data(backend.blockModel()->index(3), BlockModel::TextRole).toString(),
                  QString("FADE IN:"));
         QTRY_VERIFY(!transPopup->property("visible").toBool());
+
+        // Switching to Character and typing space + '(' opens extension suggestions (O.S., V.O., ...).
+        QTest::keyClick(window, Qt::Key_Tab); // Transition -> SceneHeading (actually applySuggestion left cursor on block 3)
+        backend.addBlockAfter(3, static_cast<int>(Screenplay::BlockType::Character));
+        QTRY_COMPARE(backend.blockModel()->rowCount(), 5);
+        QTRY_COMPARE(backend.activeBlock(), 4);
+        QQuickItem *editor4 = nullptr;
+        QTRY_VERIFY((editor4 = item(window->contentItem(), "editor_4")) != nullptr);
+        QTRY_VERIFY(editor4->property("activeFocus").toBool());
+        typeText("DAN (");
+        QVERIFY(backend.suggestions().contains("DAN (O.S.)"));
+        QVERIFY(backend.suggestions().contains("DAN (V.O.)"));
+        auto *extPopup = item(window->contentItem(), "suggestionPopup_4");
+        QVERIFY(extPopup);
+        QTRY_VERIFY(extPopup->property("visible").toBool());
+        auto *voOption = item(extPopup, "suggestionItem_1");
+        QVERIFY(voOption);
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
+                          voOption->mapToScene(QPointF(voOption->width() / 2, voOption->height() / 2)).toPoint());
+        QCOMPARE(backend.blockModel()->data(backend.blockModel()->index(4), BlockModel::TextRole).toString(),
+                 QString("DAN (V.O.)"));
+        QTRY_VERIFY(!extPopup->property("visible").toBool());
 
         // Toggle Hollywood -> Korean format via shortcut.
         QTest::keyClick(window, Qt::Key_F, Qt::ControlModifier | Qt::ShiftModifier);
