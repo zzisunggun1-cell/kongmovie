@@ -30,7 +30,7 @@ ApplicationWindow {
     property int previewPage: 0
     property string pendingAction: ""
 
-    readonly property bool modalOpen: helpPopup.opened || titleDialog.opened || unsavedDialog.opened || pageNumberPopup.opened
+    readonly property bool modalOpen: helpPopup.opened || titleDialog.opened || unsavedDialog.opened || pageNumberPopup.opened || themeModePopup.opened
 
     function goToPreviewPage(pageIdx, instant) {
         const count = Math.max(1, backend.previewPageCount)
@@ -202,7 +202,6 @@ ApplicationWindow {
 
                     // Document title & dirty marker
                     RowLayout {
-                        Layout.maximumWidth: 260
                         spacing: 6
 
                         Rectangle {
@@ -213,12 +212,172 @@ ApplicationWindow {
                             visible: backend.dirty
                         }
                         Label {
-                            Layout.fillWidth: true
+                            Layout.maximumWidth: 190
                             text: backend.fileName
                             font.pixelSize: 13
                             font.bold: true
                             elide: Text.ElideMiddle
                             horizontalAlignment: Text.AlignLeft
+                        }
+                    }
+
+                    // Theme switch: Light / Dark / System
+                    Rectangle {
+                        id: themeModeBtn
+                        objectName: "themeModeBtn"
+                        Layout.preferredHeight: 28
+                        Layout.preferredWidth: themeModeBtnRow.implicitWidth + 16
+                        radius: Math.min(4, theme.radius)
+                        color: themeModePopup.opened
+                            ? Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.12)
+                            : (themeModeMouse.containsMouse
+                                ? Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.08)
+                                : theme.background)
+                        border.color: win.dividerColor
+
+                        RowLayout {
+                            id: themeModeBtnRow
+                            anchors.centerIn: parent
+                            spacing: 5
+
+                            // Minimal monochrome indicator: ring (Light), filled (Dark), split (System)
+                            Rectangle {
+                                Layout.preferredWidth: 10
+                                Layout.preferredHeight: 10
+                                radius: 5
+                                color: theme.themeMode === 2 ? theme.foreground : "transparent"
+                                border.color: theme.foreground
+                                border.width: 1.4
+
+                                Rectangle {
+                                    visible: theme.themeMode === 0
+                                    anchors.top: parent.top
+                                    anchors.bottom: parent.bottom
+                                    anchors.left: parent.left
+                                    width: parent.width / 2
+                                    topLeftRadius: parent.radius
+                                    bottomLeftRadius: parent.radius
+                                    color: theme.foreground
+                                }
+                            }
+
+                            Label {
+                                objectName: "themeModeLabel"
+                                text: theme.themeMode === 1 ? qsTr("Light")
+                                    : (theme.themeMode === 2 ? qsTr("Dark") : qsTr("System"))
+                                font.pixelSize: 11
+                                color: theme.foreground
+                            }
+
+                            Label {
+                                text: "▾"
+                                font.pixelSize: 10
+                                color: win.mutedColor
+                            }
+                        }
+
+                        MouseArea {
+                            id: themeModeMouse
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: themeModePopup.opened ? themeModePopup.close() : themeModePopup.open()
+                        }
+
+                        ToolTip.visible: themeModeMouse.containsMouse && !themeModePopup.opened
+                        ToolTip.delay: 400
+                        ToolTip.text: qsTr("Theme")
+
+                        Popup {
+                            id: themeModePopup
+                            objectName: "themeModePopup"
+                            y: parent.height + 6
+                            x: win.rightToLeft ? Math.min(0, parent.width - implicitWidth) : 0
+                            padding: 6
+                            focus: true
+                            closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+                            background: Rectangle {
+                                color: theme.background
+                                border.color: win.dividerColor
+                                radius: theme.radius
+                            }
+
+                            ColumnLayout {
+                                spacing: 2
+                                LayoutMirroring.enabled: win.rightToLeft
+                                LayoutMirroring.childrenInherit: true
+
+                                Repeater {
+                                    model: [
+                                        { mode: 1, name: "themeLightBtn", label: qsTr("Light") },
+                                        { mode: 2, name: "themeDarkBtn", label: qsTr("Dark") },
+                                        { mode: 0, name: "themeSystemBtn", label: qsTr("System") }
+                                    ]
+
+                                    delegate: Rectangle {
+                                        required property var modelData
+                                        objectName: modelData.name
+                                        Layout.fillWidth: true
+                                        Layout.minimumWidth: 104
+                                        Layout.preferredHeight: 30
+                                        radius: Math.min(4, theme.radius)
+                                        color: theme.themeMode === modelData.mode
+                                            ? theme.accent
+                                            : (optionMouse.containsMouse
+                                                ? Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.08)
+                                                : "transparent")
+
+                                        RowLayout {
+                                            anchors.fill: parent
+                                            anchors.leftMargin: 10
+                                            anchors.rightMargin: 10
+                                            spacing: 8
+
+                                            Rectangle {
+                                                Layout.preferredWidth: 10
+                                                Layout.preferredHeight: 10
+                                                radius: 5
+                                                color: modelData.mode === 2
+                                                    ? (theme.themeMode === modelData.mode ? theme.accentForeground : theme.foreground)
+                                                    : "transparent"
+                                                border.color: theme.themeMode === modelData.mode ? theme.accentForeground : theme.foreground
+                                                border.width: 1.4
+
+                                                Rectangle {
+                                                    visible: modelData.mode === 0
+                                                    anchors.top: parent.top
+                                                    anchors.bottom: parent.bottom
+                                                    anchors.left: parent.left
+                                                    width: parent.width / 2
+                                                    topLeftRadius: parent.radius
+                                                    bottomLeftRadius: parent.radius
+                                                    color: theme.themeMode === modelData.mode ? theme.accentForeground : theme.foreground
+                                                }
+                                            }
+
+                                            Label {
+                                                Layout.fillWidth: true
+                                                text: modelData.label
+                                                font.pixelSize: 12
+                                                font.bold: theme.themeMode === modelData.mode
+                                                color: theme.themeMode === modelData.mode ? theme.accentForeground : theme.foreground
+                                                horizontalAlignment: Text.AlignLeft
+                                            }
+                                        }
+
+                                        MouseArea {
+                                            id: optionMouse
+                                            anchors.fill: parent
+                                            hoverEnabled: true
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: {
+                                                theme.themeMode = modelData.mode
+                                                themeModePopup.close()
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
 

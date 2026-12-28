@@ -962,6 +962,60 @@ private slots:
         QVERIFY(theme.light());
     }
 
+    void themeModeOverridesAndPersists() {
+        QSettings settings("kongmovie", "kongmovie");
+        settings.remove("themeMode");
+        settings.sync();
+
+        QTemporaryDir darkDir;
+        QVERIFY(QDir(darkDir.path()).mkpath("theme"));
+        QVERIFY(write(darkDir.filePath("theme/colors.toml"),
+                      "mode = \"dark\"\n"
+                      "accent = \"#ff8800\"\n"
+                      "background = \"#101014\"\n"
+                      "foreground = \"#eeeeee\"\n"));
+
+        Theme theme(darkDir.path());
+        QCOMPARE(theme.themeMode(), static_cast<int>(Theme::SystemMode));
+        QVERIFY(!theme.light());
+        QCOMPARE(theme.background(), QColor("#101014"));
+
+        // Light override switches surface to light while preserving Omarchy accent.
+        theme.setThemeMode(Theme::LightMode);
+        QCOMPARE(theme.themeMode(), static_cast<int>(Theme::LightMode));
+        QVERIFY(theme.light());
+        QCOMPARE(theme.background(), QColor("#f5f6f8"));
+        QCOMPARE(theme.accent(), QColor("#ff8800"));
+
+        // Persists across launches.
+        Theme restored(darkDir.path());
+        QCOMPARE(restored.themeMode(), static_cast<int>(Theme::LightMode));
+        QVERIFY(restored.light());
+
+        // Dark override on a light Omarchy palette switches surface to dark.
+        QTemporaryDir lightDir;
+        QVERIFY(QDir(lightDir.path()).mkpath("theme"));
+        QVERIFY(write(lightDir.filePath("theme/colors.toml"),
+                      "mode = \"light\"\n"
+                      "accent = \"#2266cc\"\n"
+                      "background = \"#fafafa\"\n"
+                      "foreground = \"#202020\"\n"));
+
+        Theme lightTheme(lightDir.path());
+        lightTheme.setThemeMode(Theme::DarkMode);
+        QVERIFY(!lightTheme.light());
+        QCOMPARE(lightTheme.background(), QColor("#1a1b26"));
+        QCOMPARE(lightTheme.accent(), QColor("#2266cc"));
+
+        // Back to System restores the live Omarchy palette.
+        lightTheme.setThemeMode(Theme::SystemMode);
+        QVERIFY(lightTheme.light());
+        QCOMPARE(lightTheme.background(), QColor("#fafafa"));
+
+        settings.remove("themeMode");
+        settings.sync();
+    }
+
     void themeAsksHyprlandAgainOnlyWhenItReloads() {
         QTemporaryDir dir, hypr;
         const QString command = fakeHyprctl(hypr.path());
@@ -1208,6 +1262,40 @@ private slots:
         QTRY_VERIFY(help->property("opened").toBool());
         QTest::keyClick(window, Qt::Key_Escape);
         QTRY_VERIFY(!help->property("visible").toBool());
+
+        // Open Theme mode popover next to the filename and switch Light / Dark / System.
+        auto *themeBtn = item(window->contentItem(), "themeModeBtn");
+        auto *themePopup = window->findChild<QObject *>("themeModePopup");
+        QVERIFY(themeBtn && themePopup);
+        auto clickItem = [window](QQuickItem *target) {
+            QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
+                              target->mapToScene(QPointF(target->width() / 2, target->height() / 2)).toPoint());
+        };
+        clickItem(themeBtn);
+        QTRY_VERIFY(themePopup->property("opened").toBool());
+        auto *lightBtn = item(window->contentItem(), "themeLightBtn");
+        QVERIFY(lightBtn);
+        clickItem(lightBtn);
+        QTRY_VERIFY(!themePopup->property("visible").toBool());
+        QCOMPARE(theme.themeMode(), static_cast<int>(Theme::LightMode));
+        QVERIFY(theme.light());
+
+        clickItem(themeBtn);
+        QTRY_VERIFY(themePopup->property("opened").toBool());
+        auto *darkBtn = item(window->contentItem(), "themeDarkBtn");
+        QVERIFY(darkBtn);
+        clickItem(darkBtn);
+        QTRY_VERIFY(!themePopup->property("visible").toBool());
+        QCOMPARE(theme.themeMode(), static_cast<int>(Theme::DarkMode));
+        QVERIFY(!theme.light());
+
+        clickItem(themeBtn);
+        QTRY_VERIFY(themePopup->property("opened").toBool());
+        auto *systemBtn = item(window->contentItem(), "themeSystemBtn");
+        QVERIFY(systemBtn);
+        clickItem(systemBtn);
+        QTRY_VERIFY(!themePopup->property("visible").toBool());
+        QCOMPARE(theme.themeMode(), static_cast<int>(Theme::SystemMode));
 
         // Open Page Number settings popover, toggle Top/Bottom & start-from-first-page, then dismiss.
         auto *pageNumBtn = item(window->contentItem(), "pageNumberBtn");

@@ -7,7 +7,9 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QRegularExpression>
+#include <QSettings>
 #include <QStandardPaths>
+#include <algorithm>
 #include <cmath>
 
 namespace {
@@ -19,6 +21,26 @@ const QHash<QString, QColor> &fallbackColors() {
         {"selection", QColor("#3a3a40")}, {"muted", QColor("#5c5c66")},    {"red", QColor("#f7768e")},
         {"green", QColor("#9ece6a")},   {"yellow", QColor("#e0af68")},     {"orange", QColor("#ff9e64")},
         {"blue", QColor("#7aa2f7")},    {"magenta", QColor("#bb9af7")},    {"cyan", QColor("#7dcfff")},
+    };
+    return colors;
+}
+
+const QHash<QString, QColor> &lightOverrideColors() {
+    static const QHash<QString, QColor> colors{
+        {"background", QColor("#f5f6f8")},
+        {"foreground", QColor("#1f2328")},
+        {"selection", QColor("#d6dce6")},
+        {"muted", QColor("#5f6672")},
+    };
+    return colors;
+}
+
+const QHash<QString, QColor> &darkOverrideColors() {
+    static const QHash<QString, QColor> colors{
+        {"background", QColor("#1a1b26")},
+        {"foreground", QColor("#e6e8ee")},
+        {"selection", QColor("#32364a")},
+        {"muted", QColor("#8f95a8")},
     };
     return colors;
 }
@@ -104,6 +126,11 @@ Theme::Theme(const QString &directory, QObject *parent, const QString &hyprctl, 
     });
     if (!events.isEmpty())
         m_events.connectToServer(events, QIODevice::ReadOnly);
+    if (qEnvironmentVariableIsEmpty("OMARCHY_LOOK_SCREENSHOT")) {
+        QSettings settings("kongmovie", "kongmovie");
+        m_themeMode = std::clamp(settings.value("themeMode", static_cast<int>(SystemMode)).toInt(),
+                                 static_cast<int>(SystemMode), static_cast<int>(DarkMode));
+    }
     refreshRounding();
     reload();
 }
@@ -166,7 +193,37 @@ Theme::Palette Theme::readThemeColors(const QString &path) {
     return palette;
 }
 
+bool Theme::light() const {
+    if (m_themeMode == LightMode)
+        return true;
+    if (m_themeMode == DarkMode)
+        return false;
+    return m_light;
+}
+
+void Theme::setThemeMode(int mode) {
+    const int clamped = std::clamp(mode, static_cast<int>(SystemMode), static_cast<int>(DarkMode));
+    if (clamped == m_themeMode)
+        return;
+    m_themeMode = clamped;
+    if (qEnvironmentVariableIsEmpty("OMARCHY_LOOK_SCREENSHOT")) {
+        QSettings settings("kongmovie", "kongmovie");
+        settings.setValue("themeMode", m_themeMode);
+        settings.sync();
+    }
+    emit changed();
+}
+
+bool Theme::usingOverridePalette() const {
+    return (m_themeMode == LightMode && !m_light) || (m_themeMode == DarkMode && m_light);
+}
+
 QColor Theme::color(const QString &key) const {
+    if (usingOverridePalette()) {
+        const auto &overrides = (m_themeMode == LightMode) ? lightOverrideColors() : darkOverrideColors();
+        if (const auto it = overrides.constFind(key); it != overrides.constEnd())
+            return *it;
+    }
     if (const auto it = m_colors.constFind(key); it != m_colors.constEnd())
         return *it;
     return fallbackColors().value(key, fallbackColors().value("foreground"));
@@ -178,6 +235,11 @@ QVariantMap Theme::colors() const {
         colors.insert(it.key(), it.value());
     for (auto it = m_colors.begin(); it != m_colors.end(); ++it)
         colors.insert(it.key(), it.value());
+    if (usingOverridePalette()) {
+        const auto &overrides = (m_themeMode == LightMode) ? lightOverrideColors() : darkOverrideColors();
+        for (auto it = overrides.begin(); it != overrides.end(); ++it)
+            colors.insert(it.key(), it.value());
+    }
     return colors;
 }
 

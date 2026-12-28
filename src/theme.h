@@ -20,8 +20,16 @@ class Theme : public QObject {
     Q_PROPERTY(QVariantMap colors READ colors NOTIFY changed)
     Q_PROPERTY(bool light READ light NOTIFY changed)
     Q_PROPERTY(int radius READ radius NOTIFY changed)
+    Q_PROPERTY(int themeMode READ themeMode WRITE setThemeMode NOTIFY changed)
 
 public:
+    enum ThemeMode {
+        SystemMode = 0,
+        LightMode = 1,
+        DarkMode = 2,
+    };
+    Q_ENUM(ThemeMode)
+
     // Tests pass a temp directory, a fake hyprctl, and their own event socket.
     explicit Theme(const QString &currentDirectory = {}, QObject *parent = nullptr, const QString &hyprctl = {},
                    const QString &hyprlandEvents = {});
@@ -32,8 +40,10 @@ public:
     QColor background() const { return color("background"); }
     QColor foreground() const { return color("foreground"); }
     QVariantMap colors() const;
-    bool light() const { return m_light; }
+    bool light() const;
     int radius() const { return m_radius; }
+    int themeMode() const { return m_themeMode; }
+    void setThemeMode(int mode);
 
     struct Palette {
         QHash<QString, QColor> colors;
@@ -45,6 +55,7 @@ signals:
     void changed();
 
 private:
+    bool usingOverridePalette() const;
     QColor color(const QString &key) const;
     void reload();
     void refreshRounding();
@@ -52,6 +63,7 @@ private:
     QString m_directory;
     QHash<QString, QColor> m_colors;
     bool m_light = false;
+    int m_themeMode = SystemMode;
     QFileSystemWatcher m_watcher;
     QTimer m_debounce;
     QString m_hyprctl;
