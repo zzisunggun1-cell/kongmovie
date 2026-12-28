@@ -875,6 +875,7 @@ void Backend::setSynopsisData(const QString &synopsis, const QString &characterN
     m_synopsis = synopsis;
     m_characterNotes = characterNotes;
     emit synopsisChanged();
+    rebuildDerivedState();
     saveNotesToSidecar();
 }
 
@@ -899,6 +900,7 @@ void Backend::setSynopsisAndCharacters(const QString &synopsis, const QVariantLi
     m_characterProfiles = cleaned;
     m_characterNotes.clear();
     emit synopsisChanged();
+    rebuildDerivedState();
     saveNotesToSidecar();
 }
 
@@ -1732,6 +1734,21 @@ void Backend::pushUndoSnapshot(bool coalesce, int editingBlock) {
 
 void Backend::syncDocumentFromModel() {
     m_doc.blocks = m_model.blocks();
+    Screenplay::SynopsisData syn;
+    syn.plot = m_synopsis;
+    for (const QVariant &v : m_characterProfiles) {
+        const QVariantMap m = v.toMap();
+        Screenplay::CharacterProfile prof{
+            m.value(QStringLiteral("name")).toString(),
+            m.value(QStringLiteral("role")).toString(),
+            m.value(QStringLiteral("bio")).toString(),
+        };
+        if (!prof.isEmpty())
+            syn.characters.push_back(prof);
+    }
+    if (syn.characters.isEmpty() && !m_characterNotes.trimmed().isEmpty())
+        syn.characters.push_back({QString(), QString(), m_characterNotes});
+    m_doc.synopsis = syn;
 }
 
 void Backend::rebuildDerivedState() {

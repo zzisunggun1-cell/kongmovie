@@ -29,10 +29,28 @@ struct PlacedItem {
     bool isTitlePage = false;
 };
 
+enum class SynopsisItemKind {
+    MainTitle,
+    SectionHeading,
+    Paragraph,
+    CharacterEntry,
+};
+
+struct SynopsisItem {
+    SynopsisItemKind kind = SynopsisItemKind::Paragraph;
+    QString text;
+    QString characterName;
+    QString characterRole;
+    double y = 0.0;
+    double height = 0.0;
+};
+
 struct PageLayout {
-    int pageNumber = 1; // 0 = title page
+    int pageNumber = 1; // 0 = title page or synopsis page (front matter)
     bool isTitlePage = false;
+    bool isSynopsisPage = false;
     QVector<PlacedItem> items;
+    QVector<SynopsisItem> synopsisItems;
 };
 
 enum class PageNumberPosition {

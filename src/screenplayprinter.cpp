@@ -472,6 +472,169 @@ PaginatedScript paginate(const Screenplay::Document &doc, double baseFontPt,
         out.pages.push_back(title);
     }
 
+    if (!doc.synopsis.isEmpty()) {
+        struct MeasuredSynopsis {
+            SynopsisItem item;
+            double spaceBefore = 0.0;
+            bool keepWithNext = false;
+        };
+
+        const bool korean = (doc.format == Screenplay::FormatStyle::Korean);
+        const double bodyW = m.bodyWidthPt();
+        const double maxSynY = m.bodyHeightPt();
+        const double bodyLH = korean ? 1.6 : 1.35;
+        const QFont mainTitleFont = resolveFont(doc.format, korean ? bodyPt * 1.9 : bodyPt * 1.65, true);
+        const QFont sectionFont = resolveFont(doc.format, korean ? bodyPt * 1.15 : bodyPt * 1.05, true);
+        const QFont bodyFont = resolveFont(doc.format, bodyPt);
+        const QFont boldBodyFont = resolveFont(doc.format, bodyPt, true);
+
+        QVector<MeasuredSynopsis> synItems;
+
+        // Large centered main title ("시놉시스") with bottom divider room.
+        {
+            MeasuredSynopsis title;
+            title.item.kind = SynopsisItemKind::MainTitle;
+            title.item.text = QStringLiteral("시놉시스");
+            title.item.height = measureWrappedHeight(title.item.text, mainTitleFont, bodyW, 1.3, Qt::AlignHCenter) + 14.0;
+            title.spaceBefore = 0.0;
+            title.keepWithNext = true;
+            synItems.push_back(title);
+        }
+
+        const QString plotTrimmed = doc.synopsis.plot.trimmed();
+        if (!plotTrimmed.isEmpty()) {
+            MeasuredSynopsis heading;
+            heading.item.kind = SynopsisItemKind::SectionHeading;
+            heading.item.text = QStringLiteral("줄거리");
+            heading.item.height = measureWrappedHeight(heading.item.text, sectionFont, bodyW, 1.35) + 4.0;
+            heading.spaceBefore = 18.0;
+            heading.keepWithNext = true;
+            synItems.push_back(heading);
+
+            const QStringList rawLines = plotTrimmed.split('\n');
+            bool prevWasBlank = false;
+            bool firstPara = true;
+            for (const QString &line : rawLines) {
+                if (line.trimmed().isEmpty()) {
+                    prevWasBlank = true;
+                    continue;
+                }
+                MeasuredSynopsis para;
+                para.item.kind = SynopsisItemKind::Paragraph;
+                para.item.text = line;
+                para.item.height = measureWrappedHeight(line, bodyFont, bodyW, bodyLH);
+                para.spaceBefore = firstPara ? 8.0 : (prevWasBlank ? 10.0 : 4.0);
+                synItems.push_back(para);
+                prevWasBlank = false;
+                firstPara = false;
+            }
+        }
+
+        QVector<Screenplay::CharacterProfile> nonEmptyChars;
+        for (const auto &c : doc.synopsis.characters) {
+            if (!c.isEmpty())
+                nonEmptyChars.push_back(c);
+        }
+        if (!nonEmptyChars.isEmpty()) {
+            MeasuredSynopsis heading;
+            heading.item.kind = SynopsisItemKind::SectionHeading;
+            heading.item.text = QStringLiteral("등장인물");
+            heading.item.height = measureWrappedHeight(heading.item.text, sectionFont, bodyW, 1.35) + 4.0;
+            heading.spaceBefore = plotTrimmed.isEmpty() ? 18.0 : 22.0;
+            heading.keepWithNext = true;
+            synItems.push_back(heading);
+
+            for (int ci = 0; ci < nonEmptyChars.size(); ++ci) {
+                const auto &c = nonEmptyChars[ci];
+                const QString name = c.name.trimmed();
+                const QString role = c.role.trimmed();
+                const QString bio = c.bio.trimmed();
+
+                MeasuredSynopsis entry;
+                entry.item.kind = SynopsisItemKind::CharacterEntry;
+                entry.item.characterName = name;
+                entry.item.characterRole = role;
+                entry.item.text = bio;
+                entry.spaceBefore = (ci == 0) ? 10.0 : (korean ? 12.0 : 14.0);
+
+                if (korean) {
+                    if (!name.isEmpty()) {
+                        const double leftH = measureWrappedHeight(name, boldBodyFont, 92.0, 1.5);
+                        const double rightW = std::max(40.0, bodyW - 104.0);
+                        double rightH = 0.0;
+                        if (!role.isEmpty())
+                            rightH += measureWrappedHeight(role, boldBodyFont, rightW, 1.45);
+                        if (!bio.isEmpty()) {
+                            if (rightH > 0.0)
+                                rightH += 3.0;
+                            rightH += measureWrappedHeight(bio, bodyFont, rightW, 1.55);
+                        }
+                        entry.item.height = std::max(leftH, rightH);
+                    } else {
+                        double h = 0.0;
+                        if (!role.isEmpty())
+                            h += measureWrappedHeight(role, boldBodyFont, bodyW, 1.45);
+                        if (!bio.isEmpty()) {
+                            if (h > 0.0)
+                                h += 3.0;
+                            h += measureWrappedHeight(bio, bodyFont, bodyW, 1.55);
+                        }
+                        entry.item.height = h;
+                    }
+                } else {
+                    // Hollywood monospace single-column style: bold header + indented bio.
+                    QString header;
+                    if (!name.isEmpty() && !role.isEmpty())
+                        header = name.toUpper() + QStringLiteral(" (") + role + QStringLiteral(")");
+                    else if (!name.isEmpty())
+                        header = name.toUpper();
+                    else if (!role.isEmpty())
+                        header = role;
+
+                    double h = 0.0;
+                    if (!header.isEmpty())
+                        h += measureWrappedHeight(header, boldBodyFont, bodyW, 1.3);
+                    if (!bio.isEmpty()) {
+                        if (h > 0.0)
+                            h += 3.0;
+                        const double bioW = header.isEmpty() ? bodyW : std::max(40.0, bodyW - 24.0);
+                        h += measureWrappedHeight(bio, bodyFont, bioW, 1.3);
+                    }
+                    entry.item.height = h;
+                }
+                synItems.push_back(entry);
+            }
+        }
+
+        PageLayout synPage;
+        synPage.pageNumber = 0;
+        synPage.isSynopsisPage = true;
+        double synY = 0.0;
+        for (int i = 0; i < synItems.size(); ++i) {
+            const auto &ms = synItems[i];
+            double gap = (synY == 0.0) ? 0.0 : ms.spaceBefore;
+            double required = gap + ms.item.height;
+            if (ms.keepWithNext && i + 1 < synItems.size()) {
+                const auto &next = synItems[i + 1];
+                required += next.spaceBefore + std::min(next.item.height, 42.0);
+            }
+            if (synY > 0.0 && synY + required > maxSynY) {
+                out.pages.push_back(synPage);
+                synPage = PageLayout{};
+                synPage.pageNumber = 0;
+                synPage.isSynopsisPage = true;
+                synY = 0.0;
+                gap = 0.0;
+            }
+            SynopsisItem placed = ms.item;
+            placed.y = m.topPt + synY + gap;
+            synPage.synopsisItems.push_back(placed);
+            synY += gap + placed.height;
+        }
+        if (!synPage.synopsisItems.isEmpty())
+            out.pages.push_back(synPage);
+    }
+
     QVector<MeasuredBlock> items;
     int sceneNumber = 0;
     QSet<QString> uniqueCharacters;
@@ -651,7 +814,7 @@ PaginatedScript paginate(const Screenplay::Document &doc, double baseFontPt,
 
     int contentPages = 0;
     for (const auto &p : out.pages)
-        if (!p.isTitlePage)
+        if (!p.isTitlePage && !p.isSynopsisPage)
             ++contentPages;
     contentPages = std::max(1, contentPages);
 
@@ -666,6 +829,7 @@ PaginatedScript paginate(const Screenplay::Document &doc, double baseFontPt,
     if (doc.format == Screenplay::FormatStyle::Korean) {
         Screenplay::Document hollywoodRef = doc;
         hollywoodRef.format = Screenplay::FormatStyle::Hollywood;
+        hollywoodRef.synopsis = {};
         const double refPt = (hollywoodRefFontPt > 0.0)
                                ? hollywoodRefFontPt
                                : defaultFontPtFor(Screenplay::FormatStyle::Hollywood);
@@ -738,6 +902,104 @@ void paintPage(QPainter *painter, const PaginatedScript &script, int pageIndex,
         if (!tp.contact.isEmpty()) {
             drawWrappedText(painter, tp.contact, resolveFont(script.format, parenPt),
                             QRectF(m.leftPt, bottomY - 12.0, w, 72.0), 1.3, muted, Qt::AlignRight);
+        }
+
+        painter->restore();
+        return;
+    }
+
+    if (page.isSynopsisPage) {
+        const bool korean = (script.format == Screenplay::FormatStyle::Korean);
+        const double bodyW = m.bodyWidthPt();
+        const double bodyLH = korean ? 1.6 : 1.35;
+        const QFont mainTitleFont = resolveFont(script.format, korean ? bodyPt * 1.9 : bodyPt * 1.65, true);
+        const QFont sectionFont = resolveFont(script.format, korean ? bodyPt * 1.15 : bodyPt * 1.05, true);
+        const QFont bodyFont = resolveFont(script.format, bodyPt);
+        const QFont boldBodyFont = resolveFont(script.format, bodyPt, true);
+
+        for (const SynopsisItem &si : page.synopsisItems) {
+            switch (si.kind) {
+            case SynopsisItemKind::MainTitle: {
+                drawWrappedText(painter, si.text, mainTitleFont,
+                                QRectF(m.leftPt, si.y, bodyW, si.height), 1.3, ink, Qt::AlignHCenter);
+                painter->setPen(QPen(korean ? rule : QColor("#B0B0B0"), 0.85));
+                painter->drawLine(QPointF(m.leftPt, si.y + si.height - 4.0),
+                                  QPointF(m.leftPt + bodyW, si.y + si.height - 4.0));
+                break;
+            }
+            case SynopsisItemKind::SectionHeading: {
+                drawWrappedText(painter, si.text, sectionFont,
+                                QRectF(m.leftPt, si.y, bodyW, si.height + 4.0), 1.35, ink, Qt::AlignLeft);
+                painter->setPen(QPen(rule, 0.6));
+                painter->drawLine(QPointF(m.leftPt, si.y + si.height - 1.5),
+                                  QPointF(m.leftPt + bodyW, si.y + si.height - 1.5));
+                break;
+            }
+            case SynopsisItemKind::Paragraph: {
+                drawWrappedText(painter, si.text, bodyFont,
+                                QRectF(m.leftPt, si.y, bodyW, si.height + 6.0), bodyLH, ink, Qt::AlignLeft);
+                break;
+            }
+            case SynopsisItemKind::CharacterEntry: {
+                if (korean) {
+                    if (!si.characterName.isEmpty()) {
+                        drawWrappedText(painter, si.characterName, boldBodyFont,
+                                        QRectF(m.leftPt, si.y, 92.0, si.height + 6.0), 1.5, ink, Qt::AlignLeft);
+                        const double rightX = m.leftPt + 104.0;
+                        const double rightW = std::max(40.0, bodyW - 104.0);
+                        double curY = si.y;
+                        if (!si.characterRole.isEmpty()) {
+                            const double roleH = measureWrappedHeight(si.characterRole, boldBodyFont, rightW, 1.45);
+                            drawWrappedText(painter, si.characterRole, boldBodyFont,
+                                            QRectF(rightX, curY, rightW, roleH + 6.0), 1.45, muted, Qt::AlignLeft);
+                            curY += roleH + 3.0;
+                        }
+                        if (!si.text.isEmpty()) {
+                            drawWrappedText(painter, si.text, bodyFont,
+                                            QRectF(rightX, curY, rightW, std::max(12.0, si.y + si.height - curY + 8.0)),
+                                            1.55, ink, Qt::AlignLeft);
+                        }
+                    } else {
+                        double curY = si.y;
+                        if (!si.characterRole.isEmpty()) {
+                            const double roleH = measureWrappedHeight(si.characterRole, boldBodyFont, bodyW, 1.45);
+                            drawWrappedText(painter, si.characterRole, boldBodyFont,
+                                            QRectF(m.leftPt, curY, bodyW, roleH + 6.0), 1.45, muted, Qt::AlignLeft);
+                            curY += roleH + 3.0;
+                        }
+                        if (!si.text.isEmpty()) {
+                            drawWrappedText(painter, si.text, bodyFont,
+                                            QRectF(m.leftPt, curY, bodyW, std::max(12.0, si.y + si.height - curY + 8.0)),
+                                            1.55, ink, Qt::AlignLeft);
+                        }
+                    }
+                } else {
+                    QString header;
+                    if (!si.characterName.isEmpty() && !si.characterRole.isEmpty())
+                        header = si.characterName.toUpper() + QStringLiteral(" (") + si.characterRole + QStringLiteral(")");
+                    else if (!si.characterName.isEmpty())
+                        header = si.characterName.toUpper();
+                    else if (!si.characterRole.isEmpty())
+                        header = si.characterRole;
+
+                    double curY = si.y;
+                    if (!header.isEmpty()) {
+                        const double headH = measureWrappedHeight(header, boldBodyFont, bodyW, 1.3);
+                        drawWrappedText(painter, header, boldBodyFont,
+                                        QRectF(m.leftPt, curY, bodyW, headH + 6.0), 1.3, ink, Qt::AlignLeft);
+                        curY += headH + 3.0;
+                    }
+                    if (!si.text.isEmpty()) {
+                        const double bioX = header.isEmpty() ? m.leftPt : (m.leftPt + 24.0);
+                        const double bioW = header.isEmpty() ? bodyW : std::max(40.0, bodyW - 24.0);
+                        drawWrappedText(painter, si.text, bodyFont,
+                                        QRectF(bioX, curY, bioW, std::max(12.0, si.y + si.height - curY + 8.0)),
+                                        1.3, ink, Qt::AlignLeft);
+                    }
+                }
+                break;
+            }
+            }
         }
 
         painter->restore();

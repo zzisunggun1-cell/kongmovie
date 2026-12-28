@@ -539,7 +539,9 @@ QString buildSection0Xml(const Screenplay::Document &doc, ScreenplayPrinter::Pag
                                       : QString();
 
     const bool hasTitlePage = !doc.titlePage.isEmpty();
-    const bool hideDocPage1 = hasTitlePage || !pageNumOpts.startFromFirstPage;
+    const bool hasSynopsis = !doc.synopsis.isEmpty();
+    const bool hasFrontMatter = hasTitlePage || hasSynopsis;
+    const bool hideDocPage1 = hasFrontMatter || !pageNumOpts.startFromFirstPage;
     const QString pageNumCtrlXml = QStringLiteral(
                                        "      <hp:ctrl>\n"
                                        "        <hp:pageNum pos=\"%1\" formatType=\"DIGIT\" sideChar=\"%2\"/>\n"
@@ -598,7 +600,7 @@ QString buildSection0Xml(const Screenplay::Document &doc, ScreenplayPrinter::Pag
                                  .arg(marginR)
                                  .arg(marginT)
                                  .arg(marginB);
-    if (hasTitlePage) {
+    if (hasFrontMatter) {
         secPrXml += pageHidingCtrlXml;
     } else {
         secPrXml += pageNumCtrlXml;
@@ -607,7 +609,7 @@ QString buildSection0Xml(const Screenplay::Document &doc, ScreenplayPrinter::Pag
     }
 
     QString bodyStartCtrlXml;
-    if (hasTitlePage) {
+    if (hasFrontMatter) {
         bodyStartCtrlXml = newPageNumCtrlXml + pageNumCtrlXml;
         if (!pageNumOpts.startFromFirstPage)
             bodyStartCtrlXml += pageHidingCtrlXml;
@@ -724,6 +726,62 @@ QString buildSection0Xml(const Screenplay::Document &doc, ScreenplayPrinter::Pag
         if (!previewLine.trimmed().isEmpty())
             previewLines << previewLine;
     };
+
+    if (hasSynopsis) {
+        const bool brkFromTitle = needBodyPageBreak;
+        appendParagraph(ParaTitleCenter, CharTitleMain, QStringLiteral("시놉시스"), brkFromTitle,
+                        brkFromTitle ? pageHidingCtrlXml : QString());
+        const QString plotTrimmed = doc.synopsis.plot.trimmed();
+        if (!plotTrimmed.isEmpty()) {
+            appendParagraph(ParaScene, CharScene, QStringLiteral("줄거리"), false);
+            appendParagraph(ParaAction, CharBody, plotTrimmed, false);
+        }
+        QVector<Screenplay::CharacterProfile> nonEmptyChars;
+        for (const auto &c : doc.synopsis.characters) {
+            if (!c.isEmpty())
+                nonEmptyChars.push_back(c);
+        }
+        if (!nonEmptyChars.isEmpty()) {
+            appendParagraph(ParaScene, CharScene, QStringLiteral("등장인물"), false);
+            for (const auto &c : nonEmptyChars) {
+                const QString name = c.name.trimmed();
+                const QString role = c.role.trimmed();
+                const QString bio = c.bio.trimmed();
+                if (korean && !name.isEmpty()) {
+                    const QString rightText = (!role.isEmpty() && !bio.isEmpty())
+                                                ? (role + QStringLiteral("\n") + bio)
+                                                : (!role.isEmpty() ? role : bio);
+                    const QStringList rightLines = rightText.split('\n');
+                    QVector<InlineRun> firstRuns;
+                    firstRuns.push_back({CharCharacter, name, true});
+                    if (!rightLines.isEmpty() && !rightLines.first().isEmpty())
+                        firstRuns.push_back({(!role.isEmpty()) ? CharCharacter : CharBody, rightLines.first(), false});
+                    appendRichParagraph(ParaKoreanPaired, firstRuns, false);
+                    for (int ri = 1; ri < rightLines.size(); ++ri) {
+                        if (rightLines[ri].trimmed().isEmpty())
+                            continue;
+                        QVector<InlineRun> contRuns;
+                        contRuns.push_back({CharBody, QString(), true});
+                        contRuns.push_back({CharBody, rightLines[ri], false});
+                        appendRichParagraph(ParaKoreanPaired, contRuns, false);
+                    }
+                } else {
+                    QString header;
+                    if (!name.isEmpty() && !role.isEmpty())
+                        header = (korean ? name : name.toUpper()) + QStringLiteral(" (") + role + QStringLiteral(")");
+                    else if (!name.isEmpty())
+                        header = korean ? name : name.toUpper();
+                    else if (!role.isEmpty())
+                        header = role;
+                    if (!header.isEmpty())
+                        appendParagraph(ParaAction, CharCharacter, header, false);
+                    if (!bio.isEmpty())
+                        appendParagraph(ParaAction, CharBody, bio, false);
+                }
+            }
+        }
+        needBodyPageBreak = !firstPara;
+    }
 
     auto normalizeParen = [](const QString &raw) {
         QString p = raw.trimmed();

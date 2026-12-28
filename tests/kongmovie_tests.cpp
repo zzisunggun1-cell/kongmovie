@@ -1245,6 +1245,84 @@ private slots:
         QCOMPARE(reloadedSyn.characterProfiles()[1].toMap().value("name").toString(), QString("성규"));
     }
 
+    void synopsisAppearsAfterTitlePageInPreviewAndExports() {
+        QTemporaryDir dir;
+        FakeFilePicker picker;
+        Backend backend(&picker, Screenplay::FormatStyle::Korean);
+        backend.setTitlePage("밤의 그림자", "각본", "홍길동", "2026-12-29", "contact@example.com");
+        backend.updateBlockText(0, "S#1. 폐건물 복도 (밤)");
+        backend.addBlockAfter(0, static_cast<int>(Screenplay::BlockType::Action));
+        backend.updateBlockText(1, "차가운 바람이 복도를 스친다.");
+
+        // Before adding a synopsis: [Title Page, Body Page 1].
+        QCOMPARE(backend.previewPageCount(), 2);
+        QCOMPARE(backend.pageCount(), 1);
+
+        const QVariantList profiles{
+            QVariantMap{{"name", "경은"}, {"role", "24세 · 촬영감독"}, {"bio", "진실을 끝까지 추적하는 인물"}},
+            QVariantMap{{"name", "성규"}, {"role", "30대 · 대표"}, {"bio", "비밀을 감춘 연출자"}},
+        };
+        backend.setSynopsisAndCharacters("오래된 필름에서 시작되는 미스터리.\n\n두 인물이 폐건물에서 재회한다.", profiles);
+
+        // Verify both Korean and Hollywood formats place the Synopsis page right after Title Page,
+        // keep body page count at 1, and render ink cleanly.
+        for (int fmt : {static_cast<int>(Screenplay::FormatStyle::Korean),
+                        static_cast<int>(Screenplay::FormatStyle::Hollywood)}) {
+            backend.setFormat(fmt);
+            const auto &paginated = backend.paginated();
+            QCOMPARE(paginated.pages.size(), 3);
+            QVERIFY(paginated.pages[0].isTitlePage);
+            QCOMPARE(paginated.pages[0].pageNumber, 0);
+            QVERIFY(paginated.pages[1].isSynopsisPage);
+            QCOMPARE(paginated.pages[1].pageNumber, 0);
+            QVERIFY(!paginated.pages[2].isTitlePage && !paginated.pages[2].isSynopsisPage);
+            QCOMPARE(paginated.pages[2].pageNumber, 1);
+            QCOMPARE(backend.pageCount(), 1);
+
+            const auto &synItems = paginated.pages[1].synopsisItems;
+            QVERIFY(synItems.size() >= 6);
+            QCOMPARE(synItems[0].kind, ScreenplayPrinter::SynopsisItemKind::MainTitle);
+            QCOMPARE(synItems[0].text, QString("시놉시스"));
+            QCOMPARE(synItems[1].kind, ScreenplayPrinter::SynopsisItemKind::SectionHeading);
+            QCOMPARE(synItems[1].text, QString("줄거리"));
+
+            bool foundCharactersHeading = false;
+            int charEntryCount = 0;
+            for (const auto &si : synItems) {
+                if (si.kind == ScreenplayPrinter::SynopsisItemKind::SectionHeading && si.text == QString("등장인물"))
+                    foundCharactersHeading = true;
+                if (si.kind == ScreenplayPrinter::SynopsisItemKind::CharacterEntry)
+                    ++charEntryCount;
+            }
+            QVERIFY(foundCharactersHeading);
+            QCOMPARE(charEntryCount, 2);
+
+            // Render the synopsis page to an image and confirm visible dark ink.
+            QImage img(595, 842, QImage::Format_ARGB32);
+            img.fill(Qt::white);
+            QPainter painter(&img);
+            ScreenplayPrinter::paintPage(&painter, paginated, 1, QRectF(0, 0, img.width(), img.height()), false);
+            painter.end();
+            int darkPixels = 0;
+            for (int y = 0; y < img.height(); y += 2) {
+                for (int x = 0; x < img.width(); x += 2) {
+                    if (qGray(img.pixel(x, y)) < 180)
+                        ++darkPixels;
+                }
+            }
+            QVERIFY2(darkPixels > 400, qPrintable(QString("Expected synopsis ink, got %1").arg(darkPixels)));
+
+            // PDF and HWPX export both succeed with synopsis content.
+            const QString tag = (fmt == static_cast<int>(Screenplay::FormatStyle::Korean)) ? "ko" : "hw";
+            const QString pdfPath = dir.filePath("synopsis_" + tag + ".pdf");
+            const QString hwpxPath = dir.filePath("synopsis_" + tag + ".hwpx");
+            QVERIFY(backend.exportPdfToFile(pdfPath));
+            QVERIFY(QFileInfo(pdfPath).size() > 1500);
+            QVERIFY(backend.exportHwpxToFile(hwpxPath));
+            QVERIFY(QFileInfo(hwpxPath).size() > 1500);
+        }
+    }
+
     void fakePickerReportsErrorsAndLoadsFiles() {
         QTemporaryDir dir;
         const QString path = dir.filePath("sample.fountain");

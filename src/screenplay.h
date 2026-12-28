@@ -48,8 +48,42 @@ struct TitlePage {
     }
 };
 
+struct CharacterProfile {
+    QString name;
+    QString role;
+    QString bio;
+
+    bool isEmpty() const {
+        return name.trimmed().isEmpty() && role.trimmed().isEmpty() && bio.trimmed().isEmpty();
+    }
+
+    bool operator==(const CharacterProfile &other) const {
+        return name == other.name && role == other.role && bio == other.bio;
+    }
+};
+
+struct SynopsisData {
+    QString plot;
+    QVector<CharacterProfile> characters;
+
+    bool isEmpty() const {
+        if (!plot.trimmed().isEmpty())
+            return false;
+        for (const auto &c : characters) {
+            if (!c.isEmpty())
+                return false;
+        }
+        return true;
+    }
+
+    bool operator==(const SynopsisData &other) const {
+        return plot == other.plot && characters == other.characters;
+    }
+};
+
 struct Document {
     TitlePage titlePage;
+    SynopsisData synopsis;
     QVector<Block> blocks;
     FormatStyle format = FormatStyle::Hollywood;
     bool hasExplicitFormat = false;
