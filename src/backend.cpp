@@ -1,9 +1,11 @@
 #include "backend.h"
 #include "portalfilepicker.h"
 
+#include <QClipboard>
 #include <QDateTime>
 #include <QFile>
 #include <QFileInfo>
+#include <QGuiApplication>
 #include <QQuickTextDocument>
 #include <QSaveFile>
 #include <QSettings>
@@ -382,6 +384,81 @@ void Backend::setSpellCheckEnabled(bool enabled) {
     m_spellChecker.setEnabled(enabled);
 }
 
+void Backend::setAllSelected(bool selected) {
+    if (m_allSelected == selected)
+        return;
+    m_allSelected = selected;
+    if (m_allSelected)
+        dismissSuggestions();
+    emit allSelectedChanged();
+}
+
+QString Backend::plainBodyText() const {
+    const auto &blocks = m_model.blocks();
+    QString out;
+    int sceneNum = 0;
+    bool havePrev = false;
+    Screenplay::BlockType prevType = Screenplay::BlockType::Action;
+
+    for (const auto &block : blocks) {
+        const QString trimmed = block.text.trimmed();
+        if (trimmed.isEmpty())
+            continue;
+
+        QString piece;
+        if (block.type == Screenplay::BlockType::SceneHeading) {
+            ++sceneNum;
+            piece = Screenplay::formatDisplayHeading(trimmed, sceneNum, m_doc.format);
+        } else if (block.type == Screenplay::BlockType::Character && m_doc.format == Screenplay::FormatStyle::Hollywood) {
+            piece = trimmed.toUpper();
+        } else if (block.type == Screenplay::BlockType::Transition && m_doc.format == Screenplay::FormatStyle::Hollywood) {
+            piece = trimmed.toUpper();
+        } else {
+            piece = trimmed;
+        }
+
+        if (havePrev) {
+            const bool insideDialogueGroup =
+                (prevType == Screenplay::BlockType::Character
+                 && (block.type == Screenplay::BlockType::Parenthetical || block.type == Screenplay::BlockType::Dialogue))
+                || (prevType == Screenplay::BlockType::Parenthetical && block.type == Screenplay::BlockType::Dialogue)
+                || (prevType == Screenplay::BlockType::Dialogue && block.type == Screenplay::BlockType::Parenthetical);
+            out += insideDialogueGroup ? QStringLiteral("\n") : QStringLiteral("\n\n");
+        }
+        out += piece;
+        havePrev = true;
+        prevType = block.type;
+    }
+    return out;
+}
+
+void Backend::copyAllBody() {
+    if (QClipboard *cb = QGuiApplication::clipboard())
+        cb->setText(plainBodyText());
+    setStatus(StatusKind::CopiedAll);
+}
+
+void Backend::cutAllBody() {
+    if (QClipboard *cb = QGuiApplication::clipboard())
+        cb->setText(plainBodyText());
+    clearAllBody();
+    setStatus(StatusKind::CutAll);
+}
+
+void Backend::clearAllBody() {
+    setAllSelected(false);
+    pushUndoSnapshot(false);
+    QVector<Screenplay::Block> emptyBlocks{{Screenplay::BlockType::SceneHeading, QString()}};
+    m_model.resetBlocks(emptyBlocks);
+    m_activeBlock = 0;
+    syncDocumentFromModel();
+    rebuildDerivedState();
+    updateDirty();
+    emit activeBlockChanged();
+    updateSuggestions(0);
+    requestFocus(0, 0);
+}
+
 QVariantMap Backend::spellInfoAt(int blockIndex, int cursorPos) const {
     QVariantMap info{
         {"misspelled", false},
@@ -547,6 +624,10 @@ QString Backend::statusMessage() const {
         return tr("Fixed %Ln spelling errors", "", m_statusCount);
     case StatusKind::SpellNothingToFix:
         return tr("No automatic spelling fixes available");
+    case StatusKind::CopiedAll:
+        return tr("Copied entire screenplay");
+    case StatusKind::CutAll:
+        return tr("Cut entire screenplay");
     }
     return {};
 }
@@ -569,6 +650,7 @@ void Backend::newDocument() {
     m_lastEditBlock = -1;
     m_lastEditMs = 0;
     m_activeBlock = 0;
+    setAllSelected(false);
     m_spellChecker.clearIgnoredWords();
     m_savedFountain = Screenplay::toFountain(m_doc);
 
@@ -606,6 +688,7 @@ bool Backend::loadFromFile(const QString &path) {
     m_lastEditBlock = -1;
     m_lastEditMs = 0;
     m_activeBlock = 0;
+    setAllSelected(false);
     m_spellChecker.clearIgnoredWords();
 
     emit fileChanged();

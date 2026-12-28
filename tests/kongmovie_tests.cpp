@@ -1,3 +1,4 @@
+#include <QClipboard>
 #include <QDir>
 #include <QFile>
 #include <QJsonDocument>
@@ -1428,6 +1429,20 @@ private slots:
         QCOMPARE(backend.blockModel()->data(backend.blockModel()->index(4), BlockModel::TextRole).toString(),
                  QString("DAN (V.O.)"));
         QTRY_VERIFY(!extPopup->property("visible").toBool());
+
+        // Select all body (Ctrl+A / Super+A on Omarchy), copy entire screenplay to clipboard,
+        // and verify Escape clears the selection cleanly.
+        QTest::keyClick(window, Qt::Key_A, Qt::ControlModifier);
+        QVERIFY(backend.allSelected());
+        QTest::keyClick(window, Qt::Key_C, Qt::ControlModifier);
+        const QString copied = QGuiApplication::clipboard()->text();
+        QVERIFY(copied.contains("INT. STUDIO - DAY"));
+        QVERIFY(copied.contains("MINJI"));
+        QVERIFY(copied.contains("(quietly)"));
+        QVERIFY(copied.contains("FADE IN:"));
+        QVERIFY(copied.contains("DAN (V.O.)"));
+        QTest::keyClick(window, Qt::Key_Escape);
+        QVERIFY(!backend.allSelected());
 
         // Toggle Hollywood -> Korean format via shortcut.
         QTest::keyClick(window, Qt::Key_F, Qt::ControlModifier | Qt::ShiftModifier);

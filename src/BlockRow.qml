@@ -227,15 +227,19 @@ Item {
             implicitHeight: Math.max(editor.implicitHeight + 6 * row.uiScale,
                                      (row.blockType === 0 ? 30 : 22) * row.uiScale)
             radius: Math.min(3, theme.radius) * row.uiScale
-            color: row.blockType === 0
-                   ? Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b, theme.light ? 0.10 : 0.08)
-                   : (row.isActive ? Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.04) : "transparent")
+            color: backend.allSelected
+                   ? Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b, theme.light ? 0.22 : 0.28)
+                   : (row.blockType === 0
+                      ? Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b, theme.light ? 0.10 : 0.08)
+                      : (row.isActive ? Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.04) : "transparent"))
 
             // Clicking anywhere on the row focuses the editor.
             MouseArea {
                 anchors.fill: parent
                 cursorShape: Qt.IBeamCursor
                 onPressed: (mouse) => {
+                    if (backend.allSelected)
+                        backend.allSelected = false
                     editor.forceActiveFocus()
                     mouse.accepted = false
                 }
@@ -377,14 +381,55 @@ Item {
                 }
 
                 onTextChanged: {
-                    if (!row.syncingText && row.editorReady && text !== row.text)
+                    if (!row.syncingText && row.editorReady && text !== row.text) {
+                        if (backend.allSelected)
+                            backend.allSelected = false
                         backend.updateBlockText(row.index, text)
+                    }
                 }
 
                 Keys.onPressed: (event) => {
                     // Never hijack keys while a Korean/CJK IME is composing a syllable.
                     if (editor.inputMethodComposing)
                         return
+
+                    // Select entire screenplay body (Ctrl+A / Super+A on Omarchy).
+                    if (event.key === Qt.Key_A
+                        && (event.modifiers === Qt.ControlModifier || event.modifiers === Qt.MetaModifier)) {
+                        editor.deselect()
+                        backend.allSelected = true
+                        event.accepted = true
+                        return
+                    }
+
+                    if (backend.allSelected) {
+                        if (event.key === Qt.Key_C
+                            && (event.modifiers === Qt.ControlModifier || event.modifiers === Qt.MetaModifier)) {
+                            backend.copyAllBody()
+                            event.accepted = true
+                            return
+                        }
+                        if (event.key === Qt.Key_X
+                            && (event.modifiers === Qt.ControlModifier || event.modifiers === Qt.MetaModifier)) {
+                            backend.cutAllBody()
+                            event.accepted = true
+                            return
+                        }
+                        if (event.key === Qt.Key_Backspace || event.key === Qt.Key_Delete) {
+                            backend.clearAllBody()
+                            event.accepted = true
+                            return
+                        }
+                        if (event.key === Qt.Key_Escape) {
+                            backend.allSelected = false
+                            event.accepted = true
+                            return
+                        }
+                        if (event.key !== Qt.Key_Control && event.key !== Qt.Key_Meta
+                            && event.key !== Qt.Key_Shift && event.key !== Qt.Key_Alt) {
+                            backend.allSelected = false
+                        }
+                    }
 
                     // Autocomplete navigation takes priority when popup is visible.
                     if (row.showSuggestions) {

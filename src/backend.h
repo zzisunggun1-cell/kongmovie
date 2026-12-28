@@ -96,6 +96,9 @@ class Backend : public QObject {
     Q_PROPERTY(bool spellCheckAvailable READ spellCheckAvailable NOTIFY spellCheckChanged)
     Q_PROPERTY(int spellingErrorCount READ spellingErrorCount NOTIFY spellCheckChanged)
 
+    // Whole-document selection state (Ctrl+A / Super+A on Omarchy)
+    Q_PROPERTY(bool allSelected READ allSelected WRITE setAllSelected NOTIFY allSelectedChanged)
+
     // Localized status / error message (rebuilt on language switch).
     Q_PROPERTY(QString statusMessage READ statusMessage NOTIFY statusChanged)
     Q_PROPERTY(bool statusIsError READ statusIsError NOTIFY statusChanged)
@@ -152,6 +155,8 @@ public:
     void setSpellCheckEnabled(bool enabled);
     bool spellCheckAvailable() const { return m_spellChecker.available(); }
     int spellingErrorCount() const { return m_spellingErrorCount; }
+    bool allSelected() const { return m_allSelected; }
+    void setAllSelected(bool selected);
     SpellChecker *spellChecker() { return &m_spellChecker; }
     void startSpellChecker();
     QString statusMessage() const;
@@ -201,6 +206,10 @@ public:
     Q_INVOKABLE void addWordToDictionary(const QString &word);
     Q_INVOKABLE void ignoreSpellWord(const QString &word);
     Q_INVOKABLE int autoFixAllSpelling();
+    Q_INVOKABLE QString plainBodyText() const;
+    Q_INVOKABLE void copyAllBody();
+    Q_INVOKABLE void cutAllBody();
+    Q_INVOKABLE void clearAllBody();
     Q_INVOKABLE QString lastFilePath() const;
 
     // Undo / Redo
@@ -222,6 +231,7 @@ signals:
     void previewChanged();
     void suggestionsChanged();
     void spellCheckChanged();
+    void allSelectedChanged();
     void statusChanged();
     void focusRequested();
 
@@ -239,6 +249,8 @@ private:
         FormatHollywood,
         SpellFixed,
         SpellNothingToFix,
+        CopiedAll,
+        CutAll,
     };
 
     void setStatus(StatusKind kind, const QString &arg = {}, bool isError = false, int count = 0);
@@ -278,6 +290,7 @@ private:
 
     SpellChecker m_spellChecker;
     int m_spellingErrorCount = 0;
+    bool m_allSelected = false;
 
     int m_focusRequestId = 0;
     int m_focusRequestBlock = 0;

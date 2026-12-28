@@ -127,8 +127,12 @@ ApplicationWindow {
     Shortcut { sequences: ["Ctrl++", "Ctrl+="]; onActivated: backend.increaseFontSize() }
     Shortcut { sequence: "Ctrl+-"; onActivated: backend.decreaseFontSize() }
     Shortcut { sequence: "Ctrl+0"; onActivated: backend.resetFontSize() }
-    Shortcut { sequences: [StandardKey.Undo]; enabled: !win.modalOpen; onActivated: backend.undo() }
-    Shortcut { sequences: [StandardKey.Redo]; enabled: !win.modalOpen; onActivated: backend.redo() }
+    Shortcut { sequences: [StandardKey.Undo]; enabled: !win.modalOpen; onActivated: { backend.allSelected = false; backend.undo() } }
+    Shortcut { sequences: [StandardKey.Redo]; enabled: !win.modalOpen; onActivated: { backend.allSelected = false; backend.redo() } }
+    Shortcut { sequences: [StandardKey.SelectAll, "Meta+A"]; enabled: !win.modalOpen; onActivated: backend.allSelected = true }
+    Shortcut { sequences: [StandardKey.Copy, "Meta+C"]; enabled: !win.modalOpen && backend.allSelected; onActivated: backend.copyAllBody() }
+    Shortcut { sequences: [StandardKey.Cut, "Meta+X"]; enabled: !win.modalOpen && backend.allSelected && win.mode === 0; onActivated: backend.cutAllBody() }
+    Shortcut { sequence: "Escape"; enabled: !win.modalOpen && backend.allSelected; onActivated: backend.allSelected = false }
     Shortcut { sequence: "Ctrl+1"; enabled: !win.modalOpen; onActivated: backend.setBlockType(backend.activeBlock, 0) }
     Shortcut { sequence: "Ctrl+2"; enabled: !win.modalOpen; onActivated: backend.setBlockType(backend.activeBlock, 1) }
     Shortcut { sequence: "Ctrl+3"; enabled: !win.modalOpen; onActivated: backend.setBlockType(backend.activeBlock, 2) }
@@ -1498,6 +1502,7 @@ ApplicationWindow {
                     { keys: "Ctrl+T", action: qsTr("Edit title page") },
                     { keys: "Ctrl+N / O / S", action: qsTr("New / Open / Save Fountain file") },
                     { keys: "Ctrl+E", action: qsTr("Export PDF") },
+                    { keys: "Ctrl+A", action: qsTr("Select entire screenplay") },
                     { keys: "Ctrl+Z / Shift+Z", action: qsTr("Undo / Redo") },
                     { keys: "F1 / Ctrl+?", action: qsTr("Show or hide shortcuts") },
                     { keys: "Ctrl+Q", action: qsTr("Quit") }
