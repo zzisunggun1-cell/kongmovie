@@ -153,6 +153,11 @@ class Backend : public QObject {
     // Whole-document selection state (Ctrl+A / Super+A on Omarchy)
     Q_PROPERTY(bool allSelected READ allSelected WRITE setAllSelected NOTIFY allSelectedChanged)
 
+    // Persisted workspace layout state
+    Q_PROPERTY(bool showNavigator READ showNavigator WRITE setShowNavigator NOTIFY workspaceLayoutChanged)
+    Q_PROPERTY(bool showCorkboard READ showCorkboard WRITE setShowCorkboard NOTIFY workspaceLayoutChanged)
+    Q_PROPERTY(int corkboardWidth READ corkboardWidth WRITE setCorkboardWidth NOTIFY workspaceLayoutChanged)
+
     // Localized status / error message (rebuilt on language switch).
     Q_PROPERTY(QString statusMessage READ statusMessage NOTIFY statusChanged)
     Q_PROPERTY(bool statusIsError READ statusIsError NOTIFY statusChanged)
@@ -213,6 +218,12 @@ public:
     int spellingErrorCount() const { return m_spellingErrorCount; }
     bool allSelected() const { return m_allSelected; }
     void setAllSelected(bool selected);
+    bool showNavigator() const { return m_showNavigator; }
+    void setShowNavigator(bool show);
+    bool showCorkboard() const { return m_showCorkboard; }
+    void setShowCorkboard(bool show);
+    int corkboardWidth() const { return m_corkboardWidth; }
+    void setCorkboardWidth(int width);
     SpellChecker *spellChecker() { return &m_spellChecker; }
     void startSpellChecker();
     QString statusMessage() const;
@@ -297,6 +308,7 @@ signals:
     void suggestionsChanged();
     void spellCheckChanged();
     void allSelectedChanged();
+    void workspaceLayoutChanged();
     void notesChanged();
     void statusChanged();
     void focusRequested();
@@ -363,6 +375,9 @@ private:
     SpellChecker m_spellChecker;
     int m_spellingErrorCount = 0;
     bool m_allSelected = false;
+    bool m_showNavigator = true;
+    bool m_showCorkboard = false;
+    int m_corkboardWidth = 0;
 
     int m_focusRequestId = 0;
     int m_focusRequestBlock = 0;

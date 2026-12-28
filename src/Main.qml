@@ -25,8 +25,6 @@ ApplicationWindow {
     readonly property color dividerColor: theme.colors.selection || (theme.light ? "#d8d8d8" : "#2f2f35")
     readonly property color mutedColor: Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, theme.light ? 0.62 : 0.60)
 
-    property bool showNavigator: true
-    property bool showCorkboard: false
     property int mode: 0 // 0 = Editor, 1 = Print Preview
     property int previewPage: 0
     property string pendingAction: ""
@@ -124,8 +122,8 @@ ApplicationWindow {
     Shortcut { sequence: "Ctrl+Shift+E"; onActivated: backend.exportHwpxWithDialog() }
     Shortcut { sequences: ["Ctrl+P", "Ctrl+Shift+P"]; onActivated: win.mode = (win.mode === 0 ? 1 : 0) }
     Shortcut { sequence: "Ctrl+Shift+F"; onActivated: backend.toggleFormat() }
-    Shortcut { sequence: "Ctrl+B"; onActivated: win.showNavigator = !win.showNavigator }
-    Shortcut { sequence: "Ctrl+M"; onActivated: win.showCorkboard = !win.showCorkboard }
+    Shortcut { sequence: "Ctrl+B"; onActivated: backend.showNavigator = !backend.showNavigator }
+    Shortcut { sequence: "Ctrl+M"; onActivated: backend.showCorkboard = !backend.showCorkboard }
     Shortcut { sequence: "Ctrl+T"; onActivated: titleDialog.open() }
     Shortcut { sequences: ["Ctrl++", "Ctrl+="]; onActivated: backend.increaseFontSize() }
     Shortcut { sequence: "Ctrl+-"; onActivated: backend.decreaseFontSize() }
@@ -201,7 +199,7 @@ ApplicationWindow {
                         padding: 0
                         focusPolicy: Qt.NoFocus
                         text: "☰"
-                        onClicked: win.showNavigator = !win.showNavigator
+                        onClicked: backend.showNavigator = !backend.showNavigator
                         ToolTip.visible: hovered
                         ToolTip.delay: 400
                         ToolTip.text: qsTr("Toggle scene navigator (Ctrl+B)")
@@ -523,26 +521,26 @@ ApplicationWindow {
                         focusPolicy: Qt.NoFocus
                         text: qsTr("Notes")
                         font.pixelSize: 12
-                        font.bold: win.showCorkboard
-                        highlighted: win.showCorkboard
+                        font.bold: backend.showCorkboard
+                        highlighted: backend.showCorkboard
                         Material.roundedScale: theme.radius
-                        onClicked: win.showCorkboard = !win.showCorkboard
+                        onClicked: backend.showCorkboard = !backend.showCorkboard
                         ToolTip.visible: hovered
                         ToolTip.delay: 400
                         ToolTip.text: qsTr("Toggle corkboard notes (Ctrl+M)")
                         background: Rectangle {
                             radius: Math.min(4, theme.radius)
-                            color: win.showCorkboard
+                            color: backend.showCorkboard
                                    ? Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b, 0.18)
                                    : (corkboardBtn.hovered
                                       ? Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.08)
                                       : "transparent")
-                            border.color: win.showCorkboard ? theme.accent : "transparent"
+                            border.color: backend.showCorkboard ? theme.accent : "transparent"
                         }
                         contentItem: Label {
                             text: corkboardBtn.text
                             font: corkboardBtn.font
-                            color: win.showCorkboard ? theme.accent : theme.foreground
+                            color: backend.showCorkboard ? theme.accent : theme.foreground
                             horizontalAlignment: Text.AlignHCenter
                             verticalAlignment: Text.AlignVCenter
                         }
@@ -792,7 +790,7 @@ ApplicationWindow {
                 SceneNavigator {
                     Layout.preferredWidth: 244
                     Layout.fillHeight: true
-                    visible: win.showNavigator
+                    visible: backend.showNavigator
                     rightToLeft: win.rightToLeft
                 }
 
@@ -809,6 +807,10 @@ ApplicationWindow {
                                : (SplitHandle.hovered
                                   ? Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b, 0.4)
                                   : "transparent")
+                        SplitHandle.onPressedChanged: {
+                            if (!SplitHandle.pressed && backend.showCorkboard && corkboardPane.width >= 260)
+                                backend.corkboardWidth = Math.round(corkboardPane.width)
+                        }
                     }
 
                     StackLayout {
@@ -1326,11 +1328,13 @@ ApplicationWindow {
 
                     CorkboardPane {
                         id: corkboardPane
-                        SplitView.preferredWidth: Math.max(260, Math.round((mainSplit.width - 5) / 2))
+                        SplitView.preferredWidth: backend.corkboardWidth > 0
+                                                  ? Math.max(260, Math.min(Math.max(260, mainSplit.width - 265), backend.corkboardWidth))
+                                                  : Math.max(260, Math.round((mainSplit.width - 5) / 2))
                         SplitView.minimumWidth: 260
-                        visible: win.showCorkboard
+                        visible: backend.showCorkboard
                         rightToLeft: win.rightToLeft
-                        onCloseRequested: win.showCorkboard = false
+                        onCloseRequested: backend.showCorkboard = false
                     }
                 }
             }

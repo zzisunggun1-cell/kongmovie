@@ -354,6 +354,11 @@ Backend::Backend(FilePicker *picker, Screenplay::FormatStyle defaultFormat, QObj
     const bool defaultFromFirst = (defaultFormat == Screenplay::FormatStyle::Korean);
     m_pageNumberPosition = std::clamp(settings.value("pageNumberPosition", defaultPos).toInt(), 0, 1);
     m_pageNumberFromFirst = settings.value("pageNumberFromFirst", defaultFromFirst).toBool();
+    if (qEnvironmentVariableIsEmpty("OMARCHY_LOOK_SCREENSHOT")) {
+        m_showNavigator = settings.value("showNavigator", true).toBool();
+        m_showCorkboard = settings.value("showCorkboard", false).toBool();
+        m_corkboardWidth = std::max(0, settings.value("corkboardWidth", 0).toInt());
+    }
 
     m_statusClearTimer.setSingleShot(true);
     m_statusClearTimer.setInterval(4500);
@@ -548,6 +553,43 @@ void Backend::setAllSelected(bool selected) {
     if (m_allSelected)
         dismissSuggestions();
     emit allSelectedChanged();
+}
+
+void Backend::setShowNavigator(bool show) {
+    if (m_showNavigator == show)
+        return;
+    m_showNavigator = show;
+    if (qEnvironmentVariableIsEmpty("OMARCHY_LOOK_SCREENSHOT")) {
+        QSettings settings("kongmovie", "kongmovie");
+        settings.setValue("showNavigator", m_showNavigator);
+        settings.sync();
+    }
+    emit workspaceLayoutChanged();
+}
+
+void Backend::setShowCorkboard(bool show) {
+    if (m_showCorkboard == show)
+        return;
+    m_showCorkboard = show;
+    if (qEnvironmentVariableIsEmpty("OMARCHY_LOOK_SCREENSHOT")) {
+        QSettings settings("kongmovie", "kongmovie");
+        settings.setValue("showCorkboard", m_showCorkboard);
+        settings.sync();
+    }
+    emit workspaceLayoutChanged();
+}
+
+void Backend::setCorkboardWidth(int width) {
+    const int clamped = width <= 0 ? 0 : std::max(260, width);
+    if (m_corkboardWidth == clamped)
+        return;
+    m_corkboardWidth = clamped;
+    if (qEnvironmentVariableIsEmpty("OMARCHY_LOOK_SCREENSHOT")) {
+        QSettings settings("kongmovie", "kongmovie");
+        settings.setValue("corkboardWidth", m_corkboardWidth);
+        settings.sync();
+    }
+    emit workspaceLayoutChanged();
 }
 
 QString Backend::plainBodyText() const {

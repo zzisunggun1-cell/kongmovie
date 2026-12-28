@@ -1162,6 +1162,24 @@ private slots:
         reloaded.removeNote(reloaded.noteModel()->data(idx, NoteModel::IdRole).toString());
         QCOMPARE(reloaded.noteCount(), 0);
         QVERIFY(!QFileInfo::exists(scriptPath + ".notes.json"));
+
+        // Workspace layout (sidebar & corkboard open state + split width) persists across launches.
+        QCOMPARE(backend.showNavigator(), true);
+        QCOMPARE(backend.showCorkboard(), false);
+        QCOMPARE(backend.corkboardWidth(), 0);
+        backend.setShowNavigator(false);
+        backend.setShowCorkboard(true);
+        backend.setCorkboardWidth(440);
+
+        Backend restoredLayout(&picker, Screenplay::FormatStyle::Korean);
+        QCOMPARE(restoredLayout.showNavigator(), false);
+        QCOMPARE(restoredLayout.showCorkboard(), true);
+        QCOMPARE(restoredLayout.corkboardWidth(), 440);
+
+        // Reset layout settings back to defaults so subsequent UI tests start cleanly.
+        restoredLayout.setShowNavigator(true);
+        restoredLayout.setShowCorkboard(false);
+        restoredLayout.setCorkboardWidth(0);
     }
 
     void fakePickerReportsErrorsAndLoadsFiles() {
