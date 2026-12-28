@@ -1603,6 +1603,7 @@ ApplicationWindow {
         objectName: "help"
         anchors.centerIn: Overlay.overlay
         modal: true
+        dim: false
         focus: true
         padding: 24
         background: Rectangle {
@@ -1674,6 +1675,7 @@ ApplicationWindow {
         width: Math.min(740, win.width - 64)
         height: Math.min(580, win.height - 80)
         modal: true
+        dim: false
         title: qsTr("Synopsis")
         standardButtons: Dialog.Save | Dialog.Cancel
         Material.roundedScale: theme.radius
@@ -2285,6 +2287,7 @@ ApplicationWindow {
         anchors.centerIn: Overlay.overlay
         width: 440
         modal: true
+        dim: false
         title: qsTr("Title Page")
         standardButtons: Dialog.Ok | Dialog.Cancel
         Material.roundedScale: theme.radius
@@ -2346,6 +2349,7 @@ ApplicationWindow {
         anchors.centerIn: Overlay.overlay
         width: 420
         modal: true
+        dim: false
         title: qsTr("Unsaved changes")
         standardButtons: Dialog.Save | Dialog.Discard | Dialog.Cancel
         Material.roundedScale: theme.radius
