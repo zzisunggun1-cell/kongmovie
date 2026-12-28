@@ -1,19 +1,27 @@
 #include "smoothscroller.h"
 
+#include <QCoreApplication>
 #include <QEvent>
+#include <QGuiApplication>
 #include <QInputDevice>
 #include <QMouseEvent>
+#include <QNativeGestureEvent>
 #include <QTouchEvent>
 #include <QWheelEvent>
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
+
+#if defined(KONGMOVIE_HAVE_WAYLAND_CLIENT) && __has_include(<wayland-client.h>) && QT_CONFIG(wayland)
+#define KONGMOVIE_USE_WAYLAND_HOLD 1
+#include <wayland-client.h>
+#endif
 
 namespace {
+
 // Chrome-like kinetic friction for touchpad momentum coasting (1/s).
 constexpr double kCoastFriction = 2.1;
-// Smooth, brisk easing rate for discrete mouse wheel (no elasticity/coasting).
-constexpr double kWheelEaseRate = 18.0;
 // Rubber-band resistance and critically-damped spring constants for touchpad overscroll.
 constexpr double kRubberBandScale = 80.0;
 constexpr double kMaxOverscrollScreenPx = 110.0;
@@ -23,9 +31,200 @@ constexpr double kMinCoastVelocity = 55.0;
 constexpr double kStopCoastVelocity = 14.0;
 constexpr double kMaxCoastVelocity = 10000.0;
 constexpr qint64 kVelocityWindowMs = 100;
-constexpr qint64 kMaxReleaseGapMs = 160;
-// Fires if fingers lift without a compositor ScrollEnd event (or if ScrollEnd is delayed).
-constexpr int kReleaseDetectDelayMs = 42;
+// If the user held fingers stationary on the touchpad longer than this before
+// lifting, release velocity drops to zero so careful drags never drift.
+constexpr qint64 kMaxReleaseGapMs = 110;
+// Only used for non-Wayland touchpad drivers that never emit ScrollBegin/ScrollEnd.
+constexpr int kPhaseLessReleaseDelayMs = 55;
+
+#ifdef KONGMOVIE_USE_WAYLAND_HOLD
+// Minimal protocol descriptors matching pointer-gestures-unstable-v1.xml (v3).
+// Qt6WaylandClient binds swipe and pinch gestures but omits the hold gesture
+// that Wayland compositors (Hyprland/libinput) send when two fingers touch down
+// on a touchpad to cancel kinetic scrolling.
+extern const wl_interface kZwpPointerGestureHoldV1Interface;
+extern const wl_interface kZwpPointerGesturePinchV1Interface;
+extern const wl_interface kZwpPointerGestureSwipeV1Interface;
+
+const wl_interface *kGestureTypes[] = {
+    nullptr,
+    nullptr,
+    nullptr,
+    nullptr,
+    nullptr,
+    &kZwpPointerGestureSwipeV1Interface,
+    &wl_pointer_interface,
+    &kZwpPointerGesturePinchV1Interface,
+    &wl_pointer_interface,
+    &kZwpPointerGestureHoldV1Interface,
+    &wl_pointer_interface,
+    nullptr,
+    nullptr,
+    &wl_surface_interface,
+    nullptr,
+};
+
+const wl_message kZwpPointerGesturesV1Requests[] = {
+    {"get_swipe_gesture", "no", kGestureTypes + 5},
+    {"get_pinch_gesture", "no", kGestureTypes + 7},
+    {"release", "2", kGestureTypes + 0},
+    {"get_hold_gesture", "3no", kGestureTypes + 9},
+};
+
+const wl_interface kZwpPointerGesturesV1Interface = {
+    "zwp_pointer_gestures_v1", 3,
+    4, kZwpPointerGesturesV1Requests,
+    0, nullptr,
+};
+
+const wl_message kZwpPointerGestureSwipeV1Requests[] = {
+    {"destroy", "", kGestureTypes + 0},
+};
+const wl_interface kZwpPointerGestureSwipeV1Interface = {
+    "zwp_pointer_gesture_swipe_v1", 3,
+    1, kZwpPointerGestureSwipeV1Requests,
+    0, nullptr,
+};
+
+const wl_message kZwpPointerGesturePinchV1Requests[] = {
+    {"destroy", "", kGestureTypes + 0},
+};
+const wl_interface kZwpPointerGesturePinchV1Interface = {
+    "zwp_pointer_gesture_pinch_v1", 3,
+    1, kZwpPointerGesturePinchV1Requests,
+    0, nullptr,
+};
+
+const wl_message kZwpPointerGestureHoldV1Requests[] = {
+    {"destroy", "3", kGestureTypes + 0},
+};
+
+const wl_message kZwpPointerGestureHoldV1Events[] = {
+    {"begin", "3uuou", kGestureTypes + 11},
+    {"end", "3uui", kGestureTypes + 0},
+};
+
+const wl_interface kZwpPointerGestureHoldV1Interface = {
+    "zwp_pointer_gesture_hold_v1", 3,
+    1, kZwpPointerGestureHoldV1Requests,
+    2, kZwpPointerGestureHoldV1Events,
+};
+
+struct HoldListener {
+    void (*begin)(void *data, wl_proxy *hold, uint32_t serial, uint32_t time,
+                  wl_surface *surface, uint32_t fingers);
+    void (*end)(void *data, wl_proxy *hold, uint32_t serial, uint32_t time, int32_t cancelled);
+};
+#endif // KONGMOVIE_USE_WAYLAND_HOLD
+
+// Process-wide listener for Wayland zwp_pointer_gesture_hold_v1::begin.
+// Emits holdBegan(fingers) whenever fingers rest down on the touchpad.
+class WaylandHoldWatcher : public QObject {
+    Q_OBJECT
+
+public:
+    static WaylandHoldWatcher *instance() {
+        static WaylandHoldWatcher *s_instance = new WaylandHoldWatcher();
+        return s_instance;
+    }
+
+    void ensureAttached() {
+#ifdef KONGMOVIE_USE_WAYLAND_HOLD
+        if (!qGuiApp)
+            return;
+        auto *wlApp = qGuiApp->nativeInterface<QNativeInterface::QWaylandApplication>();
+        if (!wlApp)
+            return;
+        wl_display *display = wlApp->display();
+        if (!display)
+            return;
+
+        if (!m_quitConnected) {
+            m_quitConnected = true;
+            connect(qGuiApp, &QCoreApplication::aboutToQuit, this, &WaylandHoldWatcher::cleanup);
+        }
+
+        if (!m_registry) {
+            m_display = display;
+            m_registry = wl_display_get_registry(display);
+            static const wl_registry_listener kRegListener = {
+                &WaylandHoldWatcher::onGlobal,
+                &WaylandHoldWatcher::onGlobalRemove,
+            };
+            wl_registry_add_listener(m_registry, &kRegListener, this);
+            wl_display_roundtrip(display);
+        }
+
+        if (m_gestures && !m_hold) {
+            wl_pointer *pointer = wlApp->pointer();
+            if (pointer) {
+                m_hold = wl_proxy_marshal_flags(
+                    m_gestures, 3 /* get_hold_gesture */,
+                    &kZwpPointerGestureHoldV1Interface, 3, 0, nullptr, pointer);
+                if (m_hold) {
+                    static const HoldListener kHoldListener = {
+                        &WaylandHoldWatcher::onHoldBegin,
+                        &WaylandHoldWatcher::onHoldEnd,
+                    };
+                    wl_proxy_add_listener(m_hold,
+                                          reinterpret_cast<void (**)(void)>(const_cast<HoldListener *>(&kHoldListener)),
+                                          this);
+                }
+            }
+        }
+#endif
+    }
+
+signals:
+    void holdBegan(quint32 fingers);
+
+private:
+    WaylandHoldWatcher() = default;
+
+#ifdef KONGMOVIE_USE_WAYLAND_HOLD
+    void cleanup() {
+        if (m_hold) {
+            wl_proxy_marshal_flags(m_hold, 0 /* destroy */, nullptr, 3, WL_MARSHAL_FLAG_DESTROY);
+            m_hold = nullptr;
+        }
+        if (m_gestures) {
+            wl_proxy_marshal_flags(m_gestures, 2 /* release */, nullptr, 3, WL_MARSHAL_FLAG_DESTROY);
+            m_gestures = nullptr;
+        }
+        if (m_registry) {
+            wl_registry_destroy(m_registry);
+            m_registry = nullptr;
+        }
+        m_display = nullptr;
+    }
+
+    static void onGlobal(void *data, wl_registry *registry, uint32_t name,
+                         const char *interface, uint32_t version) {
+        auto *self = static_cast<WaylandHoldWatcher *>(data);
+        if (!self->m_gestures && std::strcmp(interface, "zwp_pointer_gestures_v1") == 0 && version >= 3) {
+            self->m_gestures = static_cast<wl_proxy *>(
+                wl_registry_bind(registry, name, &kZwpPointerGesturesV1Interface, 3));
+        }
+    }
+
+    static void onGlobalRemove(void *, wl_registry *, uint32_t) {}
+
+    static void onHoldBegin(void *data, wl_proxy *, uint32_t, uint32_t,
+                            wl_surface *, uint32_t fingers) {
+        auto *self = static_cast<WaylandHoldWatcher *>(data);
+        emit self->holdBegan(fingers);
+    }
+
+    static void onHoldEnd(void *, wl_proxy *, uint32_t, uint32_t, int32_t) {}
+
+    wl_display *m_display = nullptr;
+    wl_registry *m_registry = nullptr;
+    wl_proxy *m_gestures = nullptr;
+    wl_proxy *m_hold = nullptr;
+    bool m_quitConnected = false;
+#endif
+};
+
 } // namespace
 
 SmoothScroller::SmoothScroller(QObject *parent) : QObject(parent) {
@@ -38,8 +237,11 @@ SmoothScroller::SmoothScroller(QObject *parent) : QObject(parent) {
 
     m_releaseTimer.setSingleShot(true);
     m_releaseTimer.setTimerType(Qt::PreciseTimer);
-    m_releaseTimer.setInterval(kReleaseDetectDelayMs);
-    connect(&m_releaseTimer, &QTimer::timeout, this, &SmoothScroller::onTouchpadReleaseTimer);
+    m_releaseTimer.setInterval(kPhaseLessReleaseDelayMs);
+    connect(&m_releaseTimer, &QTimer::timeout, this, &SmoothScroller::onTouchpadReleaseFallback);
+
+    connect(WaylandHoldWatcher::instance(), &WaylandHoldWatcher::holdBegan,
+            this, &SmoothScroller::onWaylandHoldBegin);
 }
 
 SmoothScroller::~SmoothScroller() {
@@ -110,7 +312,6 @@ void SmoothScroller::stopMotionTimersOnly() {
     m_coasting = false;
     m_springing = false;
     m_velocityScreenPx = 0.0;
-    m_wheelRemaining = 0.0;
     if (wasActive)
         emit activeChanged();
 }
@@ -118,11 +319,25 @@ void SmoothScroller::stopMotionTimersOnly() {
 void SmoothScroller::stop() {
     stopMotionTimersOnly();
     m_samples.clear();
-    m_releasedForGesture = false;
     if (std::abs(m_overscrollScreenPx) > 1e-4) {
         clampToBoundsNow();
         setOverscrollInternal(0.0);
     }
+}
+
+void SmoothScroller::cancelKineticScroll() {
+    if (!m_coasting)
+        return;
+    if (m_debug)
+        std::fprintf(stderr, "[SmoothScroller] kinetic scroll cancelled by finger touch\n");
+    stopMotionTimersOnly();
+    m_samples.clear();
+}
+
+void SmoothScroller::onWaylandHoldBegin(quint32 fingers) {
+    if (!m_enabled || fingers < 2)
+        return;
+    cancelKineticScroll();
 }
 
 void SmoothScroller::attachToWindow(QQuickWindow *window) {
@@ -131,8 +346,10 @@ void SmoothScroller::attachToWindow(QQuickWindow *window) {
     if (m_window)
         m_window->removeEventFilter(this);
     m_window = window;
-    if (m_window)
+    if (m_window) {
         m_window->installEventFilter(this);
+        WaylandHoldWatcher::instance()->ensureAttached();
+    }
 }
 
 bool SmoothScroller::hitTestTarget(const QPointF &scenePos) const {
@@ -146,17 +363,16 @@ bool SmoothScroller::hitTestTarget(const QPointF &scenePos) const {
 }
 
 bool SmoothScroller::isTouchpadEvent(const QWheelEvent *ev) const {
+    // Strictly distinguish touchpad from physical mouse wheel:
+    // On Wayland, wl_pointer::axis_source == FINGER sets ScrollBegin/Update/End
+    // and MouseEventSynthesizedBySystem, whereas physical mouse wheels always
+    // arrive with NoScrollPhase and MouseEventNotSynthesized (even when pixelDelta
+    // is non-zero). Never treat a physical mouse wheel as a touchpad.
     if (ev->device() && ev->device()->type() == QInputDevice::DeviceType::TouchPad)
         return true;
     if (ev->phase() != Qt::NoScrollPhase)
         return true;
     if (ev->source() == Qt::MouseEventSynthesizedBySystem)
-        return true;
-    // Wayland sends non-zero pixelDelta even for physical mouse wheels (alongside
-    // discrete 120-unit angleDelta). Only treat phase-less/source-less events as
-    // touchpad when pixelDelta is present without standard 120-unit wheel detents.
-    const int angleY = ev->angleDelta().y();
-    if (!ev->pixelDelta().isNull() && (angleY == 0 || (angleY % 120) != 0))
         return true;
     return false;
 }
@@ -182,6 +398,12 @@ bool SmoothScroller::eventFilter(QObject *watched, QEvent *event) {
             return false;
         return handleWheel(wheelEv);
     }
+    case QEvent::NativeGesture: {
+        auto *gestEv = static_cast<QNativeGestureEvent *>(event);
+        if (m_coasting && gestEv->gestureType() == Qt::BeginNativeGesture)
+            cancelKineticScroll();
+        return false;
+    }
     case QEvent::MouseButtonPress: {
         auto *mouseEv = static_cast<QMouseEvent *>(event);
         if (isActive() && hitTestTarget(mouseEv->position()))
@@ -189,8 +411,8 @@ bool SmoothScroller::eventFilter(QObject *watched, QEvent *event) {
         return false;
     }
     case QEvent::TouchBegin: {
-        if (isActive())
-            stop();
+        if (m_coasting)
+            cancelKineticScroll();
         return false;
     }
     case QEvent::FocusOut:
@@ -216,25 +438,24 @@ bool SmoothScroller::handleWheel(QWheelEvent *ev) {
     }
 
     if (touchpad) {
+        WaylandHoldWatcher::instance()->ensureAttached();
         const double screenDy = rawTouchpadScreenDelta(ev);
 
         switch (phase) {
         case Qt::ScrollBegin:
+            m_sawScrollPhase = true;
             m_receivedNativeMomentum = false;
-            m_releasedForGesture = false;
             stopMotionTimersOnly();
             m_samples.clear();
             emit userScrolled();
-            if (std::abs(screenDy) > 0.0) {
+            if (std::abs(screenDy) > 0.0)
                 handleTouchpadDelta(screenDy, true);
-                m_releaseTimer.start();
-            }
             ev->accept();
             return true;
 
         case Qt::ScrollMomentum:
+            m_sawScrollPhase = true;
             m_receivedNativeMomentum = true;
-            m_releasedForGesture = true;
             stopMotionTimersOnly();
             if (std::abs(screenDy) > 0.0) {
                 emit userScrolled();
@@ -244,54 +465,45 @@ bool SmoothScroller::handleWheel(QWheelEvent *ev) {
             return true;
 
         case Qt::ScrollEnd:
-            if (std::abs(screenDy) > 0.0) {
-                m_releasedForGesture = false;
+            // Fingers physically lifted off the touchpad: only now launch kinetic glide or snap-back.
+            m_sawScrollPhase = true;
+            if (std::abs(screenDy) > 0.0)
                 handleTouchpadDelta(screenDy, true);
-            }
-            if (!m_releasedForGesture)
-                beginTouchpadRelease();
+            beginTouchpadRelease();
             ev->accept();
             return true;
 
         case Qt::ScrollUpdate:
+            // Fingers are still touching the touchpad: track 1:1 with zero coasting timer.
+            m_sawScrollPhase = true;
+            if (std::abs(screenDy) > 0.0)
+                handleTouchpadDelta(screenDy, true);
+            ev->accept();
+            return true;
+
         case Qt::NoScrollPhase:
         default:
+            // Non-Wayland touchpad driver that omits ScrollBegin/ScrollEnd:
+            // track 1:1 and fall back to a short release timer only if phases were never seen.
             if (std::abs(screenDy) > 0.0) {
-                m_releasedForGesture = false;
                 handleTouchpadDelta(screenDy, true);
-                // Always arm the short release detector so kinetic coasting and
-                // elastic snap-back trigger even when a compositor omits or delays ScrollEnd.
-                m_releaseTimer.start();
+                if (!m_sawScrollPhase)
+                    m_releaseTimer.start();
             }
             ev->accept();
             return true;
         }
     }
 
-    // Discrete mouse wheel: brisk smooth stepping strictly inside bounds (no elasticity/coasting).
+    // Physical mouse wheel: direct, immediate, strictly bounded step with ZERO inertia/coasting.
     const int angleY = ev->angleDelta().y();
     if (angleY == 0)
         return false;
 
-    m_releaseTimer.stop();
-    m_coasting = false;
-    m_springing = false;
-    m_releasedForGesture = false;
-    m_velocityScreenPx = 0.0;
-    m_samples.clear();
-    if (std::abs(m_overscrollScreenPx) > 1e-4) {
-        clampToBoundsNow();
-        setOverscrollInternal(0.0);
-    }
-
+    stop();
     const double stepScreen = (static_cast<double>(angleY) / 120.0) * m_wheelStep;
-    if (m_wheelRemaining * stepScreen < 0.0)
-        m_wheelRemaining = 0.0;
-    m_wheelRemaining = std::clamp(m_wheelRemaining + stepScreen, -2800.0, 2800.0);
-
     emit userScrolled();
-    m_frameTimer.restart();
-    startTimer();
+    applyBoundedWheelDelta(stepScreen);
     ev->accept();
     return true;
 }
@@ -310,8 +522,8 @@ void SmoothScroller::handleTouchpadDelta(double screenDy, bool trackVelocity) {
     m_samples.push_back({nowMs, screenDy});
 }
 
-void SmoothScroller::onTouchpadReleaseTimer() {
-    if (!m_releasedForGesture)
+void SmoothScroller::onTouchpadReleaseFallback() {
+    if (!m_sawScrollPhase)
         beginTouchpadRelease();
 }
 
@@ -324,7 +536,6 @@ double SmoothScroller::computeReleaseVelocity() const {
     if ((nowMs - lastMs) > kMaxReleaseGapMs)
         return 0.0;
 
-    // Determine dominant swipe direction from the tail so reversal never flings backward.
     const double lastDir = (m_samples.last().screenDy >= 0.0) ? 1.0 : -1.0;
 
     double totalDy = 0.0;
@@ -350,8 +561,6 @@ double SmoothScroller::computeReleaseVelocity() const {
 
     const double spanSec = std::max(0.016, static_cast<double>(lastMs - firstMs) / 1000.0);
     const double avgVel = totalDy / spanSec;
-    // Blend average and peak velocity so slight deceleration during physical
-    // finger lift-off doesn't kill a brisk Chrome-style fling.
     const double blended = (std::abs(peakInstVel) > 0.0)
                              ? (0.65 * avgVel + 0.35 * peakInstVel)
                              : avgVel;
@@ -360,7 +569,6 @@ double SmoothScroller::computeReleaseVelocity() const {
 
 void SmoothScroller::beginTouchpadRelease() {
     m_releaseTimer.stop();
-    m_releasedForGesture = true;
     const double vel = m_receivedNativeMomentum ? 0.0 : computeReleaseVelocity();
     m_samples.clear();
 
@@ -373,7 +581,6 @@ void SmoothScroller::beginTouchpadRelease() {
         m_coasting = false;
         m_springing = true;
         m_velocityScreenPx = vel * 0.35;
-        m_wheelRemaining = 0.0;
         m_frameTimer.restart();
         startTimer();
         return;
@@ -383,7 +590,6 @@ void SmoothScroller::beginTouchpadRelease() {
         m_coasting = true;
         m_springing = false;
         m_velocityScreenPx = vel;
-        m_wheelRemaining = 0.0;
         m_frameTimer.restart();
         startTimer();
         return;
@@ -576,18 +782,7 @@ void SmoothScroller::onTick() {
         return;
     }
 
-    // 3. Discrete mouse wheel smooth stepping (strictly bounded, no elasticity).
-    if (std::abs(m_wheelRemaining) > 0.25) {
-        const double frac = 1.0 - std::exp(-kWheelEaseRate * dt);
-        double step = m_wheelRemaining * frac;
-        if (std::abs(m_wheelRemaining) < 1.0)
-            step = m_wheelRemaining;
-        const bool movedFreely = applyBoundedWheelDelta(step);
-        m_wheelRemaining -= step;
-        if (!movedFreely || std::abs(m_wheelRemaining) <= 0.25)
-            stop();
-        return;
-    }
-
     stop();
 }
+
+#include "smoothscroller.moc"

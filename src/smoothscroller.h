@@ -11,8 +11,9 @@
 class QWheelEvent;
 
 // Smooth, Chrome-like touchpad scrolling (fast 1:1 tracking, kinetic momentum
-// coasting, and elastic overscroll rubber-band bounce) plus crisp, strictly
-// bounded smooth stepping for discrete mouse wheels (no elasticity on mouse).
+// ONLY after lifting fingers, elastic overscroll rubber-band bounce, and instant
+// stop when placing two fingers back on the touchpad via Wayland hold gesture)
+// plus crisp, direct, zero-inertia scrolling for physical mouse wheels.
 class SmoothScroller : public QObject {
     Q_OBJECT
     Q_PROPERTY(QQuickItem *target READ target WRITE setTarget NOTIFY targetChanged)
@@ -50,6 +51,8 @@ public:
     qreal overscroll() const { return m_overscrollScreenPx; }
 
     Q_INVOKABLE void stop();
+    // Called when two+ fingers rest back down on the touchpad (Wayland hold gesture or tests).
+    Q_INVOKABLE void cancelKineticScroll();
 
 signals:
     void targetChanged();
@@ -67,7 +70,8 @@ protected:
 
 private slots:
     void onTick();
-    void onTouchpadReleaseTimer();
+    void onTouchpadReleaseFallback();
+    void onWaylandHoldBegin(quint32 fingers);
     void attachToWindow(QQuickWindow *window);
 
 private:
@@ -97,7 +101,7 @@ private:
     bool m_enabled = true;
     qreal m_contentScale = 1.0;
     qreal m_touchpadGain = 2.8;
-    qreal m_wheelStep = 145.0;
+    qreal m_wheelStep = 120.0;
     bool m_debug = false;
 
     QTimer m_timer;
@@ -106,11 +110,10 @@ private:
     QElapsedTimer m_frameTimer;
 
     QVector<VelocitySample> m_samples;
+    bool m_sawScrollPhase = false;
     bool m_receivedNativeMomentum = false;
-    bool m_releasedForGesture = false;
     bool m_coasting = false;
     bool m_springing = false;
     double m_velocityScreenPx = 0.0;   // Screen px/s (+ = content moves down / toward top)
     double m_overscrollScreenPx = 0.0; // Screen px past boundary (+ = past top, - = past bottom)
-    double m_wheelRemaining = 0.0;     // Remaining eased screen px for discrete mouse wheel
 };

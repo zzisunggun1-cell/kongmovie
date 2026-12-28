@@ -19,6 +19,11 @@ add_library(kongmovie_core STATIC ${kongmovie_sources})
 target_include_directories(kongmovie_core PUBLIC src)
 target_link_libraries(kongmovie_core PUBLIC
   Qt6::Core Qt6::Gui Qt6::Network Qt6::Qml Qt6::Quick Qt6::QuickControls2 Qt6::DBus)
+find_library(WAYLAND_CLIENT_LIB wayland-client)
+if(WAYLAND_CLIENT_LIB)
+  target_link_libraries(kongmovie_core PUBLIC ${WAYLAND_CLIENT_LIB})
+  target_compile_definitions(kongmovie_core PRIVATE KONGMOVIE_HAVE_WAYLAND_CLIENT=1)
+endif()
 target_compile_options(kongmovie_core PUBLIC -Wall -Wextra)
 
 add_executable(kongmovie src/main.cpp src/resources.qrc)

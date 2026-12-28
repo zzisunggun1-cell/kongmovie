@@ -303,48 +303,56 @@ private slots:
             QCoreApplication::sendEvent(window, &ev);
         };
 
+        auto *editorScroller = window->findChild<QObject *>("editorScroller");
+        QVERIFY(editorScroller);
+
+        // 1a. Touchpad: while fingers stay on the touchpad (ScrollUpdate without ScrollEnd),
+        //     content tracks 1:1 and does NOT start kinetic coasting prematurely.
         sendWheel(editorCenter, QPoint(0, 0), QPoint(0, 0), Qt::ScrollBegin);
         for (int i = 0; i < 4; ++i) {
             sendWheel(editorCenter, QPoint(0, -45), QPoint(0, -45), Qt::ScrollUpdate);
-            QTest::qWait(12);
-        }
-        const double beforeCoastY = blockList->property("contentY").toDouble();
-        QVERIFY2(beforeCoastY > startY + 400.0,
-                 qPrintable(QString("Expected brisk touchpad scroll: start=%1 now=%2").arg(startY).arg(beforeCoastY)));
-
-        sendWheel(editorCenter, QPoint(0, 0), QPoint(0, 0), Qt::ScrollEnd);
-        QTRY_VERIFY_WITH_TIMEOUT(blockList->property("contentY").toDouble() > beforeCoastY + 120.0, 700);
-
-        // Discrete mouse wheel smoothly eases back upward, strictly bounded (no overscroll).
-        auto *editorScroller = window->findChild<QObject *>("editorScroller");
-        QVERIFY(editorScroller);
-        const double afterCoastY = blockList->property("contentY").toDouble();
-        sendWheel(editorCenter, QPoint(0, 0), QPoint(0, 240), Qt::NoScrollPhase);
-        QTRY_VERIFY_WITH_TIMEOUT(blockList->property("contentY").toDouble() < afterCoastY - 120.0, 600);
-
-        // Scroll back to top edge and verify mouse wheel NEVER overscrolls
-        // (even on Wayland where physical mouse wheels carry non-zero pixelDelta alongside 120 angleDelta).
-        blockList->setProperty("contentY", blockList->property("originY"));
-        sendWheel(editorCenter, QPoint(0, 15), QPoint(0, 120), Qt::NoScrollPhase);
-        sendWheel(editorCenter, QPoint(0, 15), QPoint(0, 120), Qt::NoScrollPhase);
-        QTest::qWait(80);
-        QVERIFY(blockList->property("contentY").toDouble() >= blockList->property("originY").toDouble() - 0.5);
-        QCOMPARE(editorScroller->property("overscroll").toDouble(), 0.0);
-
-        // Touchpad ScrollBegin + ScrollUpdate WITHOUT ScrollEnd still triggers kinetic coasting
-        // via the release detector timer (covers compositors/drivers that omit axis_stop).
-        const double preNoEndY = blockList->property("contentY").toDouble();
-        sendWheel(editorCenter, QPoint(0, 0), QPoint(0, 0), Qt::ScrollBegin);
-        for (int i = 0; i < 4; ++i) {
-            sendWheel(editorCenter, QPoint(0, -35), QPoint(0, -35), Qt::ScrollUpdate);
             QTest::qWait(10);
         }
-        const double afterSwipeNoEndY = blockList->property("contentY").toDouble();
-        QVERIFY(afterSwipeNoEndY > preNoEndY + 250.0);
-        // Do NOT send ScrollEnd — wait for the release timer + kinetic glide to kick in.
-        QTRY_VERIFY_WITH_TIMEOUT(blockList->property("contentY").toDouble() > afterSwipeNoEndY + 120.0, 700);
+        const double whileHoldingY = blockList->property("contentY").toDouble();
+        QVERIFY2(whileHoldingY > startY + 400.0,
+                 qPrintable(QString("Expected brisk touchpad scroll: start=%1 now=%2").arg(startY).arg(whileHoldingY)));
+        QTest::qWait(70);
+        QCOMPARE(editorScroller->property("active").toBool(), false);
+        QCOMPARE(blockList->property("contentY").toDouble(), whileHoldingY);
+
+        // 1b. Lifting fingers (ScrollEnd) right after moving launches kinetic glide,
+        //     and placing two fingers back on the touchpad stops it immediately in place.
+        for (int i = 0; i < 4; ++i) {
+            sendWheel(editorCenter, QPoint(0, -45), QPoint(0, -45), Qt::ScrollUpdate);
+            QTest::qWait(10);
+        }
+        const double beforeCoastY = blockList->property("contentY").toDouble();
+        sendWheel(editorCenter, QPoint(0, 0), QPoint(0, 0), Qt::ScrollEnd);
+        QTRY_VERIFY_WITH_TIMEOUT(blockList->property("contentY").toDouble() > beforeCoastY + 100.0, 500);
+        QVERIFY(editorScroller->property("active").toBool());
+        QMetaObject::invokeMethod(editorScroller, "cancelKineticScroll");
+        QCOMPARE(editorScroller->property("active").toBool(), false);
+        const double stoppedY = blockList->property("contentY").toDouble();
+        QTest::qWait(60);
+        QCOMPARE(blockList->property("contentY").toDouble(), stoppedY);
+
+        // 1c. Physical mouse wheel: direct immediate step with ZERO inertia/coasting and ZERO overscroll
+        //     (even on Wayland with non-zero pixelDelta or hi-res non-120 angleDelta).
+        const double beforeMouseY = blockList->property("contentY").toDouble();
+        sendWheel(editorCenter, QPoint(0, 15), QPoint(0, 120), Qt::NoScrollPhase);
+        sendWheel(editorCenter, QPoint(0, 8), QPoint(0, 60), Qt::NoScrollPhase);
+        const double afterMouseY = blockList->property("contentY").toDouble();
+        QVERIFY(afterMouseY < beforeMouseY - 120.0);
+        QCOMPARE(editorScroller->property("active").toBool(), false);
+        QTest::qWait(60);
+        QCOMPARE(blockList->property("contentY").toDouble(), afterMouseY);
+
         blockList->setProperty("contentY", blockList->property("originY"));
-        QMetaObject::invokeMethod(editorScroller, "stop");
+        sendWheel(editorCenter, QPoint(0, 15), QPoint(0, 120), Qt::NoScrollPhase);
+        sendWheel(editorCenter, QPoint(0, 15), QPoint(0, 60), Qt::NoScrollPhase);
+        QCOMPARE(editorScroller->property("active").toBool(), false);
+        QVERIFY(blockList->property("contentY").toDouble() >= blockList->property("originY").toDouble() - 0.5);
+        QCOMPARE(editorScroller->property("overscroll").toDouble(), 0.0);
 
         // Touchpad pulling past the top edge stretches contentItem elastically and springs back on release.
         auto *contentItem = blockList->property("contentItem").value<QQuickItem *>();
