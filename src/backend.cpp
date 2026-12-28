@@ -401,7 +401,16 @@ QVariantMap Backend::spellInfoAt(int blockIndex, int cursorPos) const {
             info["word"] = m.word;
             info["start"] = m.start;
             info["length"] = m.length;
-            info["suggestions"] = m_spellChecker.suggestionsFor(m.word, 6);
+            QStringList suggs;
+            if (m.isSpacing && !m.spacingSuggestion.isEmpty())
+                suggs.push_back(m.spacingSuggestion);
+            for (const QString &s : m_spellChecker.suggestionsFor(m.word, 6)) {
+                if (!suggs.contains(s))
+                    suggs.push_back(s);
+                if (suggs.size() >= 6)
+                    break;
+            }
+            info["suggestions"] = suggs;
             return info;
         }
     }
@@ -455,9 +464,16 @@ int Backend::autoFixAllSpelling() {
         // Replace right-to-left so earlier indices stay valid.
         for (int j = misspellings.size() - 1; j >= 0; --j) {
             const auto &m = misspellings[j];
-            const QStringList suggs = m_spellChecker.suggestionsFor(m.word, 1);
-            if (!suggs.isEmpty()) {
-                text.replace(m.start, m.length, suggs.first());
+            QString replacement;
+            if (m.isSpacing && !m.spacingSuggestion.isEmpty()) {
+                replacement = m.spacingSuggestion;
+            } else {
+                const QStringList suggs = m_spellChecker.suggestionsFor(m.word, 1);
+                if (!suggs.isEmpty())
+                    replacement = suggs.first();
+            }
+            if (!replacement.isEmpty()) {
+                text.replace(m.start, m.length, replacement);
                 ++fixedCount;
                 blockModified = true;
             }

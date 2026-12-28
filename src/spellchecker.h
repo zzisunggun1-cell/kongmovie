@@ -4,6 +4,7 @@
 
 #include <QColor>
 #include <QHash>
+#include <QLibrary>
 #include <QObject>
 #include <QSet>
 #include <QString>
@@ -11,15 +12,16 @@
 #include <QSyntaxHighlighter>
 #include <QVector>
 #include <atomic>
+#include <functional>
 #include <memory>
 #include <thread>
 
 class Hunspell;
 class QTextDocument;
 
-// Offline Korean + English spellchecker backed by Hunspell.
-// Loads dictionaries off the GUI thread so app startup stays instant, caches
-// word lookups, and automatically ignores screenplay character names and tags.
+// Offline Korean + English spellchecker (Hunspell) combined with Korean
+// spacing correction (Kiwi via runtime C API). Loads dictionaries and models
+// off the GUI thread so app startup stays instant.
 class SpellChecker : public QObject {
     Q_OBJECT
 
@@ -28,6 +30,8 @@ public:
         int start = 0;
         int length = 0;
         QString word;
+        bool isSpacing = false;
+        QString spacingSuggestion;
     };
 
     explicit SpellChecker(QObject *parent = nullptr);
@@ -36,13 +40,15 @@ public:
     bool enabled() const { return m_enabled; }
     void setEnabled(bool enabled);
 
-    bool available() const { return m_ko != nullptr || m_en != nullptr; }
+    bool available() const { return m_ko != nullptr || m_en != nullptr || spacingAvailable(); }
+    bool spacingAvailable() const { return m_kiwiHandle != nullptr || static_cast<bool>(m_spacingHook); }
     bool loading() const { return m_loading; }
 
     void loadDictionariesAsync();
-    // Deterministic synchronous loader for unit tests (avoids system dict dependency).
+    // Deterministic synchronous loaders for unit tests.
     bool loadDictionariesSync(const QString &koAff, const QString &koDic,
                               const QString &enAff = {}, const QString &enDic = {});
+    void setSpacingHook(std::function<QString(const QString &)> hook);
     void setUserDictionaryPath(const QString &path);
 
     static bool isCheckableBlockType(Screenplay::BlockType type);
@@ -60,15 +66,37 @@ signals:
     void revisionChanged();
 
 private:
+    struct KiwiApi {
+        using InitFn = void *(*)(const char *, int, int, int);
+        using SpaceFn = const char *(*)(void *, const char *, int);
+        using FreeStringFn = int (*)(const char *);
+        using CloseFn = int (*)(void *);
+
+        std::unique_ptr<QLibrary> lib;
+        InitFn init = nullptr;
+        SpaceFn space = nullptr;
+        FreeStringFn freeString = nullptr;
+        CloseFn close = nullptr;
+        bool isValid() const { return lib && init && space && freeString && close; }
+    };
+
     bool isCorrectWord(const QString &word, bool isHangul) const;
     bool isKnownStemWithKoreanSuffix(const QString &word) const;
     bool matchesKoreanStemSuffix(const QString &stem, const QString &suffix) const;
+    QHash<int, QString> spacingCorrectionsFor(const QString &text) const;
+    QString runKiwiSpace(const QString &text) const;
     void loadUserDictionary();
     void saveUserWord(const QString &word);
-    void finishAsyncLoad(std::unique_ptr<Hunspell> ko, std::unique_ptr<Hunspell> en);
+    void finishHunspellLoad(std::unique_ptr<Hunspell> ko, std::unique_ptr<Hunspell> en);
+    void finishKiwiLoad(std::unique_ptr<KiwiApi> api, void *handle);
+    void closeKiwi();
 
     std::unique_ptr<Hunspell> m_ko;
     std::unique_ptr<Hunspell> m_en;
+    std::unique_ptr<KiwiApi> m_kiwiApi;
+    void *m_kiwiHandle = nullptr;
+    std::function<QString(const QString &)> m_spacingHook;
+
     std::thread m_loaderThread;
     std::atomic<bool> m_destroying{false};
 
@@ -79,10 +107,11 @@ private:
     QSet<QString> m_ignoredWords;
     QSet<QString> m_characterNames;
     mutable QHash<QString, bool> m_cache;
+    mutable QHash<QString, QHash<int, QString>> m_spacingCache;
 };
 
-// Highlights misspelled words with a red wavy underline inside a BlockRow's
-// TextEdit without modifying the underlying QTextDocument text.
+// Highlights spelling errors (red wave) and Korean spacing errors (green wave)
+// inside a BlockRow's TextEdit without modifying the QTextDocument text.
 class SpellHighlighter : public QSyntaxHighlighter {
     Q_OBJECT
 

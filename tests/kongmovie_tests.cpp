@@ -915,6 +915,38 @@ private slots:
         backend.setSpellCheckEnabled(false);
         QVERIFY(!backend.spellCheckEnabled());
         backend.setSpellCheckEnabled(true);
+
+        // Kiwi spacing integration: detects missing spaces, preserves character names,
+        // prioritizes spacing suggestion, and fixes automatically with Undo support.
+        backend.spellChecker()->setSpacingHook([](const QString &input) {
+            QString out = input;
+            out.replace("할수있다", "할 수 있다");
+            out.replace("안가도", "안 가도");
+            return out;
+        });
+        const QString spacePath = dir.filePath("spacing.fountain");
+        QVERIFY(write(spacePath,
+                      "Format: korean\n\n"
+                      "S#1. 화면을 본다\n\n"
+                      "경은이 할수있다 안가도 본다.\n\n"
+                      "@경은\n"
+                      "화면을 본다.\n"));
+        QVERIFY(backend.loadFromFile(spacePath));
+        QCOMPARE(backend.spellingErrorCount(), 2);
+
+        const int spaceOff = backend.blockModel()->data(backend.blockModel()->index(1), BlockModel::TextRole)
+                                 .toString().indexOf("할수있다");
+        const QVariantMap spInfo = backend.spellInfoAt(1, spaceOff + 1);
+        QVERIFY(spInfo.value("misspelled").toBool());
+        QCOMPARE(spInfo.value("word").toString(), QString("할수있다"));
+        QCOMPARE(spInfo.value("suggestions").toStringList().first(), QString("할 수 있다"));
+
+        QCOMPARE(backend.autoFixAllSpelling(), 2);
+        QCOMPARE(backend.blockModel()->data(backend.blockModel()->index(1), BlockModel::TextRole).toString(),
+                 QString("경은이 할 수 있다 안 가도 본다."));
+        backend.undo();
+        QCOMPARE(backend.blockModel()->data(backend.blockModel()->index(1), BlockModel::TextRole).toString(),
+                 QString("경은이 할수있다 안가도 본다."));
     }
 
     void sceneNavigatorReordersScenesAndCountsStats() {

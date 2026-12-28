@@ -9,6 +9,7 @@
 #include <QStandardPaths>
 #include <QTextCharFormat>
 #include <QTextDocument>
+#include <algorithm>
 
 #ifdef KONGMOVIE_HAVE_HUNSPELL
 #include <hunspell.hxx>
@@ -40,6 +41,35 @@ DictPair findDictionary(const QStringList &names) {
             if (QFileInfo::exists(aff) && QFileInfo::exists(dic))
                 return {aff, dic};
         }
+    }
+    return {};
+}
+
+QString findKiwiLibrary() {
+    const QString home = QDir::homePath();
+    const QStringList candidates{
+        home + "/.local/lib/libkiwi.so",
+        QStringLiteral("/usr/local/lib/libkiwi.so"),
+        QStringLiteral("/usr/lib/libkiwi.so"),
+    };
+    for (const QString &path : candidates) {
+        if (QFileInfo::exists(path))
+            return path;
+    }
+    return {};
+}
+
+QString findKiwiModelDir() {
+    const QString home = QDir::homePath();
+    const QStringList candidates{
+        home + "/.local/share/kiwi/models/cong/base",
+        home + "/.local/share/kiwi/model",
+        QStringLiteral("/usr/share/kiwi/models/cong/base"),
+        QStringLiteral("/usr/local/share/kiwi/models/cong/base"),
+    };
+    for (const QString &dir : candidates) {
+        if (QFileInfo::exists(dir + "/cong.mdl") || QFileInfo::exists(dir + "/default.dict"))
+            return dir;
     }
     return {};
 }
@@ -130,6 +160,17 @@ bool endsWithHangulBatchim(const QString &word) {
     return ((code - 0xAC00) % 28) != 0;
 }
 
+bool isTwoSyllableSplittablePrefix(const QString &word) {
+    if (word.size() != 2)
+        return false;
+    const QChar first = word[0];
+    return first == QChar(0xC548)  // 안
+        || first == QChar(0xBABB)  // 못
+        || first == QChar(0xC798)  // 잘
+        || first == QChar(0xB354)  // 더
+        || first == QChar(0xB2E4); // 다
+}
+
 } // namespace
 
 SpellChecker::SpellChecker(QObject *parent)
@@ -151,6 +192,14 @@ SpellChecker::~SpellChecker() {
     m_destroying.store(true);
     if (m_loaderThread.joinable())
         m_loaderThread.join();
+    closeKiwi();
+}
+
+void SpellChecker::closeKiwi() {
+    if (m_kiwiHandle && m_kiwiApi && m_kiwiApi->close)
+        m_kiwiApi->close(m_kiwiHandle);
+    m_kiwiHandle = nullptr;
+    m_kiwiApi.reset();
 }
 
 void SpellChecker::setEnabled(bool enabled) {
@@ -170,19 +219,28 @@ void SpellChecker::setUserDictionaryPath(const QString &path) {
     m_userDicPath = path;
     m_userWords.clear();
     m_cache.clear();
+    m_spacingCache.clear();
     loadUserDictionary();
     emit revisionChanged();
 }
 
+void SpellChecker::setSpacingHook(std::function<QString(const QString &)> hook) {
+    m_spacingHook = std::move(hook);
+    m_spacingCache.clear();
+    emit revisionChanged();
+}
+
 void SpellChecker::loadDictionariesAsync() {
-#ifdef KONGMOVIE_HAVE_HUNSPELL
-    if (m_loading || available())
+    if (m_loading || (m_ko && m_kiwiHandle))
         return;
     m_loading = true;
 
     const DictPair koPair = findDictionary({QStringLiteral("ko_KR"), QStringLiteral("ko")});
     const DictPair enPair = findDictionary({QStringLiteral("en_US"), QStringLiteral("en_GB"), QStringLiteral("en")});
-    if (!koPair.isValid() && !enPair.isValid()) {
+    const QString kiwiLibPath = findKiwiLibrary();
+    const QString kiwiModelPath = findKiwiModelDir();
+
+    if (!koPair.isValid() && !enPair.isValid() && (kiwiLibPath.isEmpty() || kiwiModelPath.isEmpty())) {
         m_loading = false;
         emit revisionChanged();
         return;
@@ -191,7 +249,10 @@ void SpellChecker::loadDictionariesAsync() {
     if (m_loaderThread.joinable())
         m_loaderThread.join();
 
-    m_loaderThread = std::thread([this, koPair, enPair]() {
+    m_loaderThread = std::thread([this, koPair, enPair, kiwiLibPath, kiwiModelPath]() {
+        // Stage 1: Load Hunspell (~200ms) and publish immediately so spelling
+        // underlines appear almost right away.
+#ifdef KONGMOVIE_HAVE_HUNSPELL
         std::unique_ptr<Hunspell> ko;
         std::unique_ptr<Hunspell> en;
         if (koPair.isValid() && !m_destroying.load())
@@ -201,18 +262,52 @@ void SpellChecker::loadDictionariesAsync() {
         if (m_destroying.load())
             return;
 
-        auto *rawKo = ko.release();
-        auto *rawEn = en.release();
+        if (ko || en) {
+            auto *rawKo = ko.release();
+            auto *rawEn = en.release();
+            QMetaObject::invokeMethod(
+                this,
+                [this, rawKo, rawEn]() {
+                    finishHunspellLoad(std::unique_ptr<Hunspell>(rawKo), std::unique_ptr<Hunspell>(rawEn));
+                },
+                Qt::QueuedConnection);
+        }
+#endif
+
+        // Stage 2: Load Kiwi Korean spacing model (~2s) in the background.
+        std::unique_ptr<KiwiApi> api;
+        void *handle = nullptr;
+        if (!kiwiLibPath.isEmpty() && !kiwiModelPath.isEmpty() && !m_destroying.load()) {
+            auto candidate = std::make_unique<KiwiApi>();
+            candidate->lib = std::make_unique<QLibrary>(kiwiLibPath);
+            if (candidate->lib->load()) {
+                candidate->init = reinterpret_cast<KiwiApi::InitFn>(candidate->lib->resolve("kiwi_init"));
+                candidate->space = reinterpret_cast<KiwiApi::SpaceFn>(candidate->lib->resolve("kiwi_space"));
+                candidate->freeString = reinterpret_cast<KiwiApi::FreeStringFn>(candidate->lib->resolve("kiwi_free_string"));
+                candidate->close = reinterpret_cast<KiwiApi::CloseFn>(candidate->lib->resolve("kiwi_close"));
+                if (candidate->isValid() && !m_destroying.load()) {
+                    // KIWI_BUILD_DEFAULT = 15, KIWI_DIALECT_STANDARD = 0.
+                    handle = candidate->init(kiwiModelPath.toUtf8().constData(), 2, 15, 0);
+                    if (handle)
+                        api = std::move(candidate);
+                }
+            }
+        }
+
+        if (m_destroying.load()) {
+            if (handle && api && api->close)
+                api->close(handle);
+            return;
+        }
+
+        auto *rawApi = api.release();
         QMetaObject::invokeMethod(
             this,
-            [this, rawKo, rawEn]() {
-                finishAsyncLoad(std::unique_ptr<Hunspell>(rawKo), std::unique_ptr<Hunspell>(rawEn));
+            [this, rawApi, handle]() {
+                finishKiwiLoad(std::unique_ptr<KiwiApi>(rawApi), handle);
             },
             Qt::QueuedConnection);
     });
-#else
-    emit revisionChanged();
-#endif
 }
 
 bool SpellChecker::loadDictionariesSync(const QString &koAff, const QString &koDic,
@@ -228,6 +323,7 @@ bool SpellChecker::loadDictionariesSync(const QString &koAff, const QString &koD
     if (!enAff.isEmpty() && !enDic.isEmpty() && QFileInfo::exists(enAff) && QFileInfo::exists(enDic))
         m_en = std::make_unique<Hunspell>(enAff.toUtf8().constData(), enDic.toUtf8().constData());
     m_cache.clear();
+    m_spacingCache.clear();
     emit revisionChanged();
     return available();
 #else
@@ -239,11 +335,20 @@ bool SpellChecker::loadDictionariesSync(const QString &koAff, const QString &koD
 #endif
 }
 
-void SpellChecker::finishAsyncLoad(std::unique_ptr<Hunspell> ko, std::unique_ptr<Hunspell> en) {
-    m_loading = false;
+void SpellChecker::finishHunspellLoad(std::unique_ptr<Hunspell> ko, std::unique_ptr<Hunspell> en) {
     m_ko = std::move(ko);
     m_en = std::move(en);
     m_cache.clear();
+    m_spacingCache.clear();
+    emit revisionChanged();
+}
+
+void SpellChecker::finishKiwiLoad(std::unique_ptr<KiwiApi> api, void *handle) {
+    m_loading = false;
+    closeKiwi();
+    m_kiwiApi = std::move(api);
+    m_kiwiHandle = handle;
+    m_spacingCache.clear();
     emit revisionChanged();
 }
 
@@ -258,12 +363,9 @@ bool SpellChecker::matchesKoreanStemSuffix(const QString &stem, const QString &s
     if (suffix.isEmpty())
         return true;
 
-    // Direct match against common Korean particles, copulas, and honorifics
-    // (also works with minimal test dictionaries).
     if (koreanParticles().contains(suffix))
         return true;
 
-    // Honorific/vocative + particle/copula (e.g. "경은씨입니다", "경은님의", "경은이가", "경은이한테").
     const bool hasBatchim = endsWithHangulBatchim(stem);
     if (suffix.startsWith(QStringLiteral("씨")) || suffix.startsWith(QStringLiteral("님"))) {
         const QString rest = suffix.mid(1);
@@ -276,11 +378,6 @@ bool SpellChecker::matchesKoreanStemSuffix(const QString &stem, const QString &s
             return true;
     }
 
-    // Morphological validation via Hunspell: substitute the unknown Hangul noun
-    // stem with a standard Korean noun matching final-consonant (받침) parity
-    // ("사람" for 받침 O, "친구" for 받침 X), so all valid Korean particles and
-    // copula inflections ("입니다", "이잖아요", "이었습니다", ...) are accepted
-    // while genuine suffix typos ("임니다") are still caught.
     if (m_ko && containsHangul(stem)) {
         const QString proxy = hasBatchim ? QStringLiteral("사람") : QStringLiteral("친구");
         if (isCorrectWord(proxy + suffix, true))
@@ -334,7 +431,6 @@ bool SpellChecker::isCorrectWord(const QString &word, bool isHangul) const {
             const std::string utf8 = word.toUtf8().toStdString();
             ok = m_en->spell(utf8);
             if (!ok && word == word.toUpper()) {
-                // Hollywood scene headings are all-caps; accept valid lowercase or title-case words.
                 const QString lower = word.toLower();
                 ok = m_en->spell(lower.toUtf8().toStdString());
                 if (!ok && !lower.isEmpty()) {
@@ -357,13 +453,163 @@ bool SpellChecker::isCorrectWord(const QString &word, bool isHangul) const {
 #endif
 }
 
+QString SpellChecker::runKiwiSpace(const QString &text) const {
+    if (m_spacingHook)
+        return m_spacingHook(text);
+    if (!m_kiwiHandle || !m_kiwiApi || !m_kiwiApi->isValid())
+        return text;
+    // reset_whitespace=0 inserts missing spaces without aggressively merging
+    // intentional author whitespace in creative screenplay prose.
+    const QByteArray utf8 = text.normalized(QString::NormalizationForm_C).toUtf8();
+    const char *raw = m_kiwiApi->space(m_kiwiHandle, utf8.constData(), 0);
+    if (!raw)
+        return text;
+    const QString out = QString::fromUtf8(raw).normalized(QString::NormalizationForm_C);
+    m_kiwiApi->freeString(raw);
+    return out;
+}
+
+QHash<int, QString> SpellChecker::spacingCorrectionsFor(const QString &text) const {
+    if (!spacingAvailable() || text.isEmpty() || !containsHangul(text))
+        return {};
+    if (const auto it = m_spacingCache.constFind(text); it != m_spacingCache.constEnd())
+        return *it;
+
+    // Substitute screenplay character names with standard Korean names matching
+    // final-consonant parity ("지훈" / "민수") so Kiwi never splits character
+    // names from their particles (e.g. "경은이" -> "경은 이").
+    struct Sub {
+        int origStart = 0;
+        int origLen = 0;
+        int proxyStart = 0;
+        int proxyLen = 0;
+    };
+    QString proxyText = text;
+    QVector<Sub> subs;
+    if (!m_characterNames.isEmpty()) {
+        QStringList sortedNames;
+        for (const QString &n : m_characterNames) {
+            if (n.size() >= 2 && containsHangul(n))
+                sortedNames.push_back(n);
+        }
+        std::sort(sortedNames.begin(), sortedNames.end(),
+                  [](const QString &a, const QString &b) { return a.size() > b.size(); });
+
+        if (!sortedNames.isEmpty()) {
+            proxyText.clear();
+            proxyText.reserve(text.size());
+            int i = 0;
+            while (i < text.size()) {
+                bool matched = false;
+                if (i == 0 || !text[i - 1].isLetter()) {
+                    for (const QString &name : sortedNames) {
+                        if (text.mid(i, name.size()).compare(name, Qt::CaseInsensitive) == 0) {
+                            const QString proxy = endsWithHangulBatchim(name)
+                                                    ? QStringLiteral("지훈")
+                                                    : QStringLiteral("민수");
+                            subs.push_back({i, static_cast<int>(name.size()),
+                                            static_cast<int>(proxyText.size()), static_cast<int>(proxy.size())});
+                            proxyText += proxy;
+                            i += static_cast<int>(name.size());
+                            matched = true;
+                            break;
+                        }
+                    }
+                }
+                if (!matched) {
+                    proxyText += text[i];
+                    ++i;
+                }
+            }
+        }
+    }
+
+    const QString spacedProxy = runKiwiSpace(proxyText);
+
+    // Walk proxyText and spacedProxy in lockstep (ignoring spaces) to record
+    // where Kiwi inserted spaces inside contiguous Hangul tokens.
+    QVector<bool> insertSpaceBefore(proxyText.size(), false);
+    int pi = 0;
+    int si = 0;
+    while (pi < proxyText.size() && si < spacedProxy.size()) {
+        if (proxyText[pi].isSpace()) {
+            ++pi;
+            continue;
+        }
+        bool sawSpace = false;
+        while (si < spacedProxy.size() && spacedProxy[si].isSpace()) {
+            sawSpace = true;
+            ++si;
+        }
+        if (si >= spacedProxy.size())
+            break;
+        if (proxyText[pi] == spacedProxy[si]) {
+            if (sawSpace && pi > 0 && !proxyText[pi - 1].isSpace())
+                insertSpaceBefore[pi] = true;
+            ++pi;
+            ++si;
+        } else {
+            // Unexpected character rewrite: abort alignment safely.
+            insertSpaceBefore.fill(false);
+            break;
+        }
+    }
+
+    // Map proxy indices back to original text indices and build per-token suggestions.
+    QVector<bool> origInsertBefore(text.size(), false);
+    int subIdx = 0;
+    int oi = 0;
+    int pCursor = 0;
+    while (oi < text.size() && pCursor < proxyText.size()) {
+        if (subIdx < subs.size() && oi == subs[subIdx].origStart) {
+            // Never split inside a substituted character name itself.
+            oi += subs[subIdx].origLen;
+            pCursor += subs[subIdx].proxyLen;
+            ++subIdx;
+            continue;
+        }
+        origInsertBefore[oi] = insertSpaceBefore[pCursor];
+        ++oi;
+        ++pCursor;
+    }
+
+    QHash<int, QString> corrections;
+    static const QRegularExpression hangulWordRe(R"(([가-힣]+))");
+    auto it = hangulWordRe.globalMatch(text);
+    while (it.hasNext()) {
+        const auto m = it.next();
+        const int start = static_cast<int>(m.capturedStart(1));
+        const int len = static_cast<int>(m.capturedLength(1));
+        const QString word = m.captured(1);
+
+        if (len < 3 && !isTwoSyllableSplittablePrefix(word))
+            continue;
+
+        QString rebuilt;
+        bool changed = false;
+        for (int k = 0; k < len; ++k) {
+            if (k > 0 && origInsertBefore[start + k]) {
+                rebuilt += QLatin1Char(' ');
+                changed = true;
+            }
+            rebuilt += word[k];
+        }
+        if (changed)
+            corrections.insert(start, rebuilt);
+    }
+
+    if (m_spacingCache.size() > 1024)
+        m_spacingCache.clear();
+    m_spacingCache.insert(text, corrections);
+    return corrections;
+}
+
 QVector<SpellChecker::Misspelling> SpellChecker::findMisspellings(const QString &text,
                                                                   Screenplay::BlockType type) const {
     QVector<Misspelling> result;
     if (!m_enabled || !available() || !isCheckableBlockType(type) || text.isEmpty())
         return result;
 
-    // Skip standard leading scene-heading prefixes ("S#1. ", "INT. ", "EXT. ", "INT./EXT. ").
     int scanFrom = 0;
     if (type == Screenplay::BlockType::SceneHeading) {
         static const QRegularExpression prefixRe(
@@ -374,7 +620,8 @@ QVector<SpellChecker::Misspelling> SpellChecker::findMisspellings(const QString 
             scanFrom = static_cast<int>(m.capturedEnd());
     }
 
-    // Match contiguous Hangul words or Latin words (with optional internal apostrophes).
+    const QHash<int, QString> spacingMap = spacingCorrectionsFor(text);
+
     static const QRegularExpression wordRe(R"(([가-힣]+|[A-Za-z]+(?:['’][A-Za-z]+)*))");
     auto it = wordRe.globalMatch(text, scanFrom);
     while (it.hasNext()) {
@@ -384,9 +631,7 @@ QVector<SpellChecker::Misspelling> SpellChecker::findMisspellings(const QString 
         const int len = static_cast<int>(match.capturedLength(1));
 
         const bool isHangul = containsHangul(word);
-        if (!isHangul && word.size() < 2)
-            continue;
-        if (isHangul && word.size() < 2)
+        if (word.size() < 2)
             continue;
 
         const QString lower = word.toLower();
@@ -396,13 +641,20 @@ QVector<SpellChecker::Misspelling> SpellChecker::findMisspellings(const QString 
             continue;
         if (!isHangul && (screenplayBuiltins().contains(lower) || isAllUpperAcronym(word)))
             continue;
-        if (isHangul && !m_ko)
-            continue;
-        if (!isHangul && !m_en)
-            continue;
 
-        if (!isCorrectWord(word, isHangul))
-            result.push_back({start, len, word});
+        if (isHangul) {
+            const bool hunspellValid = m_ko ? isCorrectWord(word, true) : false;
+            if (hunspellValid)
+                continue;
+            if (const auto spIt = spacingMap.constFind(start); spIt != spacingMap.constEnd()) {
+                result.push_back({start, len, word, true, spIt.value()});
+                continue;
+            }
+            if (m_ko)
+                result.push_back({start, len, word, false, {}});
+        } else if (m_en && !isCorrectWord(word, false)) {
+            result.push_back({start, len, word, false, {}});
+        }
     }
 
     return result;
@@ -422,8 +674,6 @@ QStringList SpellChecker::suggestionsFor(const QString &word, int maxCount) cons
     const QString normalized = word.normalized(QString::NormalizationForm_C);
     QSet<QString> seen;
 
-    // If a Hangul word starts with a known character/user stem and has a misspelled
-    // Korean suffix (e.g. "경은임니다"), suggest corrections via stem proxy ("경은입니다").
     if (isHangul && m_ko) {
         const QString lower = normalized.toLower();
         auto tryStemSuggestions = [&](const QSet<QString> &stems) {
@@ -474,6 +724,7 @@ void SpellChecker::setCharacterNames(const QSet<QString> &names) {
         return;
     m_characterNames = names;
     m_cache.clear();
+    m_spacingCache.clear();
     emit revisionChanged();
 }
 
@@ -483,6 +734,7 @@ void SpellChecker::addUserWord(const QString &word) {
         return;
     m_userWords.insert(lower);
     m_cache.clear();
+    m_spacingCache.clear();
     saveUserWord(word.trimmed());
     emit revisionChanged();
 }
@@ -493,6 +745,7 @@ void SpellChecker::ignoreWord(const QString &word) {
         return;
     m_ignoredWords.insert(lower);
     m_cache.clear();
+    m_spacingCache.clear();
     emit revisionChanged();
 }
 
@@ -501,6 +754,7 @@ void SpellChecker::clearIgnoredWords() {
         return;
     m_ignoredWords.clear();
     m_cache.clear();
+    m_spacingCache.clear();
     emit revisionChanged();
 }
 
@@ -554,9 +808,14 @@ void SpellHighlighter::highlightBlock(const QString &text) {
     if (misspellings.isEmpty())
         return;
 
-    QTextCharFormat fmt;
-    fmt.setUnderlineStyle(QTextCharFormat::WaveUnderline);
-    fmt.setUnderlineColor(QColor("#e53935"));
+    QTextCharFormat spellingFmt;
+    spellingFmt.setUnderlineStyle(QTextCharFormat::WaveUnderline);
+    spellingFmt.setUnderlineColor(QColor("#e53935"));
+
+    QTextCharFormat spacingFmt;
+    spacingFmt.setUnderlineStyle(QTextCharFormat::WaveUnderline);
+    spacingFmt.setUnderlineColor(QColor("#22a06b"));
+
     for (const auto &m : misspellings)
-        setFormat(m.start, m.length, fmt);
+        setFormat(m.start, m.length, m.isSpacing ? spacingFmt : spellingFmt);
 }
