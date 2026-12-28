@@ -729,7 +729,7 @@ QString buildSection0Xml(const Screenplay::Document &doc, ScreenplayPrinter::Pag
 
     if (hasSynopsis) {
         const bool brkFromTitle = needBodyPageBreak;
-        appendParagraph(ParaTitleCenter, CharTitleMain, QStringLiteral("시놉시스"), brkFromTitle,
+        appendParagraph(ParaScene, CharScene, QStringLiteral("시놉시스"), brkFromTitle,
                         brkFromTitle ? pageHidingCtrlXml : QString());
         const QString plotTrimmed = doc.synopsis.plot.trimmed();
         if (!plotTrimmed.isEmpty()) {

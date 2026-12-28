@@ -483,19 +483,19 @@ PaginatedScript paginate(const Screenplay::Document &doc, double baseFontPt,
         const double bodyW = m.bodyWidthPt();
         const double maxSynY = m.bodyHeightPt();
         const double bodyLH = korean ? 1.6 : 1.35;
-        const QFont mainTitleFont = resolveFont(doc.format, korean ? bodyPt * 1.9 : bodyPt * 1.65, true);
-        const QFont sectionFont = resolveFont(doc.format, korean ? bodyPt * 1.15 : bodyPt * 1.05, true);
+        const QFont mainTitleFont = resolveFont(doc.format, bodyPt, true);
+        const QFont sectionFont = resolveFont(doc.format, bodyPt, true);
         const QFont bodyFont = resolveFont(doc.format, bodyPt);
         const QFont boldBodyFont = resolveFont(doc.format, bodyPt, true);
 
         QVector<MeasuredSynopsis> synItems;
 
-        // Large centered main title ("시놉시스") with bottom divider room.
+        // Left-aligned main title ("시놉시스") at body font size with bottom divider room.
         {
             MeasuredSynopsis title;
             title.item.kind = SynopsisItemKind::MainTitle;
             title.item.text = QStringLiteral("시놉시스");
-            title.item.height = measureWrappedHeight(title.item.text, mainTitleFont, bodyW, 1.3, Qt::AlignHCenter) + 14.0;
+            title.item.height = measureWrappedHeight(title.item.text, mainTitleFont, bodyW, 1.35, Qt::AlignLeft) + 8.0;
             title.spaceBefore = 0.0;
             title.keepWithNext = true;
             synItems.push_back(title);
@@ -912,8 +912,8 @@ void paintPage(QPainter *painter, const PaginatedScript &script, int pageIndex,
         const bool korean = (script.format == Screenplay::FormatStyle::Korean);
         const double bodyW = m.bodyWidthPt();
         const double bodyLH = korean ? 1.6 : 1.35;
-        const QFont mainTitleFont = resolveFont(script.format, korean ? bodyPt * 1.9 : bodyPt * 1.65, true);
-        const QFont sectionFont = resolveFont(script.format, korean ? bodyPt * 1.15 : bodyPt * 1.05, true);
+        const QFont mainTitleFont = resolveFont(script.format, bodyPt, true);
+        const QFont sectionFont = resolveFont(script.format, bodyPt, true);
         const QFont bodyFont = resolveFont(script.format, bodyPt);
         const QFont boldBodyFont = resolveFont(script.format, bodyPt, true);
 
@@ -921,10 +921,10 @@ void paintPage(QPainter *painter, const PaginatedScript &script, int pageIndex,
             switch (si.kind) {
             case SynopsisItemKind::MainTitle: {
                 drawWrappedText(painter, si.text, mainTitleFont,
-                                QRectF(m.leftPt, si.y, bodyW, si.height), 1.3, ink, Qt::AlignHCenter);
+                                QRectF(m.leftPt, si.y, bodyW, si.height), 1.35, ink, Qt::AlignLeft);
                 painter->setPen(QPen(korean ? rule : QColor("#B0B0B0"), 0.85));
-                painter->drawLine(QPointF(m.leftPt, si.y + si.height - 4.0),
-                                  QPointF(m.leftPt + bodyW, si.y + si.height - 4.0));
+                painter->drawLine(QPointF(m.leftPt, si.y + si.height - 3.0),
+                                  QPointF(m.leftPt + bodyW, si.y + si.height - 3.0));
                 break;
             }
             case SynopsisItemKind::SectionHeading: {
