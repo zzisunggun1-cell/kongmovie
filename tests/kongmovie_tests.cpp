@@ -1742,10 +1742,14 @@ private slots:
         QVERIFY(!corkPane->isVisible());
         clickItem(corkBtn);
         QTRY_VERIFY(corkPane->isVisible());
+        auto *corkFlick = item(corkPane, "corkboardFlick");
         auto *gridArea = item(corkPane, "corkboardGridArea");
         auto *editorStack = item(window->contentItem(), "editorStack");
-        QVERIFY(gridArea && editorStack);
+        QVERIFY(corkFlick && gridArea && editorStack);
         QTRY_VERIFY(corkPane->width() >= 260 && gridArea->width() >= 200 && gridArea->height() >= 200);
+        // Corkboard canvas is 10x10 (9600 × 12000) and supports scrolling far across the board.
+        QVERIFY(corkFlick->property("contentWidth").toDouble() >= 9600.0);
+        QVERIFY(corkFlick->property("contentHeight").toDouble() >= 12000.0);
         // Initially opens as an equal 50:50 split between the editor and corkboard.
         QTRY_VERIFY(std::abs(corkPane->width() - editorStack->width()) <= 6);
         const QPoint dclickPt = gridArea->mapToScene(QPointF(160, 140)).toPoint();

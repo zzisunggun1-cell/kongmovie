@@ -112,7 +112,7 @@ Rectangle {
             }
         }
 
-        // Scrollable gridded corkboard canvas
+        // Scrollable gridded corkboard canvas (10x width × 10x height = 9600 × 12000)
         Flickable {
             id: boardFlick
             objectName: "corkboardFlick"
@@ -122,23 +122,53 @@ Rectangle {
             boundsBehavior: Flickable.StopAtBounds
             interactive: false
 
-            contentWidth: Math.max(width, 960, backend.notesMaxRight + 240)
-            contentHeight: Math.max(height, 1200, backend.notesMaxBottom + 240)
+            contentWidth: Math.max(width, 9600, backend.notesMaxRight + 480)
+            contentHeight: Math.max(height, 12000, backend.notesMaxBottom + 480)
 
             ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
             ScrollBar.horizontal: ScrollBar { policy: ScrollBar.AsNeeded }
+
+            // Handle mouse-wheel and 2-finger touchpad scrolling anywhere over the corkboard
+            // (both empty grid and sticky notes). Shift+Wheel scrolls horizontally with a vertical wheel.
+            WheelHandler {
+                target: null
+                acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+                onWheel: (event) => {
+                    let dx = event.pixelDelta.x !== 0 ? event.pixelDelta.x : event.angleDelta.x * 0.6
+                    let dy = event.pixelDelta.y !== 0 ? event.pixelDelta.y : event.angleDelta.y * 0.6
+                    if ((event.modifiers & Qt.ShiftModifier) && dx === 0 && dy !== 0) {
+                        dx = dy
+                        dy = 0
+                    }
+                    const maxX = Math.max(0, boardFlick.contentWidth - boardFlick.width)
+                    const maxY = Math.max(0, boardFlick.contentHeight - boardFlick.height)
+                    boardFlick.contentX = Math.max(0, Math.min(maxX, boardFlick.contentX - dx))
+                    boardFlick.contentY = Math.max(0, Math.min(maxY, boardFlick.contentY - dy))
+                    event.accepted = true
+                }
+            }
 
             Item {
                 id: canvasRoot
                 width: boardFlick.contentWidth
                 height: boardFlick.contentHeight
 
-                // Crisp corkboard grid lines (24px minor / 120px major)
+                // Viewport-sized grid canvas anchored to scroll offset so a 9600×12000
+                // corkboard stays crisp and lightweight without huge GPU textures.
                 Canvas {
                     id: gridCanvas
-                    anchors.fill: parent
+                    x: boardFlick.contentX
+                    y: boardFlick.contentY
+                    width: Math.max(1, boardFlick.width)
+                    height: Math.max(1, boardFlick.height)
                     onWidthChanged: requestPaint()
                     onHeightChanged: requestPaint()
+
+                    Connections {
+                        target: boardFlick
+                        function onContentXChanged() { gridCanvas.requestPaint() }
+                        function onContentYChanged() { gridCanvas.requestPaint() }
+                    }
 
                     Connections {
                         target: theme
@@ -149,50 +179,83 @@ Rectangle {
                         const ctx = getContext("2d")
                         ctx.clearRect(0, 0, width, height)
                         const step = 24
+                        const majorStep = step * 5
                         const minor = theme.light ? "rgba(0,0,0,0.06)" : "rgba(255,255,255,0.055)"
                         const major = theme.light ? "rgba(0,0,0,0.12)" : "rgba(255,255,255,0.11)"
 
+                        const originX = boardFlick.contentX
+                        const originY = boardFlick.contentY
+                        const firstX = Math.floor(originX / step) * step
+                        const firstY = Math.floor(originY / step) * step
+
                         ctx.lineWidth = 1
-                        for (let x = 0; x <= width; x += step) {
-                            ctx.strokeStyle = (x % (step * 5) === 0) ? major : minor
+                        for (let wx = firstX; wx <= originX + width + step; wx += step) {
+                            const lx = wx - originX
+                            ctx.strokeStyle = (wx % majorStep === 0) ? major : minor
                             ctx.beginPath()
-                            ctx.moveTo(x + 0.5, 0)
-                            ctx.lineTo(x + 0.5, height)
+                            ctx.moveTo(lx + 0.5, 0)
+                            ctx.lineTo(lx + 0.5, height)
                             ctx.stroke()
                         }
-                        for (let y = 0; y <= height; y += step) {
-                            ctx.strokeStyle = (y % (step * 5) === 0) ? major : minor
+                        for (let wy = firstY; wy <= originY + height + step; wy += step) {
+                            const ly = wy - originY
+                            ctx.strokeStyle = (wy % majorStep === 0) ? major : minor
                             ctx.beginPath()
-                            ctx.moveTo(0, y + 0.5)
-                            ctx.lineTo(width, y + 0.5)
+                            ctx.moveTo(0, ly + 0.5)
+                            ctx.lineTo(width, ly + 0.5)
                             ctx.stroke()
                         }
                     }
                 }
 
-                // Double-click anywhere on the empty grid to drop a sticky note right under the pointer.
+                // Drag empty grid to pan across the large corkboard; double-click to add a sticky note.
                 MouseArea {
                     id: boardMouse
                     objectName: "corkboardGridArea"
                     anchors.fill: parent
+                    cursorShape: draggingPan ? Qt.ClosedHandCursor : Qt.ArrowCursor
+
+                    property bool draggingPan: false
+                    property real pressViewX: 0
+                    property real pressViewY: 0
+                    property real startContentX: 0
+                    property real startContentY: 0
+
+                    onPressed: (mouse) => {
+                        const p = boardMouse.mapToItem(boardFlick, mouse.x, mouse.y)
+                        pressViewX = p.x
+                        pressViewY = p.y
+                        startContentX = boardFlick.contentX
+                        startContentY = boardFlick.contentY
+                        draggingPan = false
+                    }
+                    onPositionChanged: (mouse) => {
+                        if (!pressed)
+                            return
+                        const p = boardMouse.mapToItem(boardFlick, mouse.x, mouse.y)
+                        const dx = p.x - pressViewX
+                        const dy = p.y - pressViewY
+                        if (!draggingPan && (Math.abs(dx) > 4 || Math.abs(dy) > 4))
+                            draggingPan = true
+                        if (draggingPan) {
+                            const maxX = Math.max(0, boardFlick.contentWidth - boardFlick.width)
+                            const maxY = Math.max(0, boardFlick.contentHeight - boardFlick.height)
+                            boardFlick.contentX = Math.max(0, Math.min(maxX, startContentX - dx))
+                            boardFlick.contentY = Math.max(0, Math.min(maxY, startContentY - dy))
+                        }
+                    }
+                    onReleased: draggingPan = false
+                    onCanceled: draggingPan = false
                     onDoubleClicked: (mouse) => {
                         pane.createNoteAt(mouse.x, mouse.y)
-                    }
-                    onWheel: (wheel) => {
-                        const dx = wheel.pixelDelta.x !== 0 ? wheel.pixelDelta.x : wheel.angleDelta.x * 0.5
-                        const dy = wheel.pixelDelta.y !== 0 ? wheel.pixelDelta.y : wheel.angleDelta.y * 0.5
-                        const maxX = Math.max(0, boardFlick.contentWidth - boardFlick.width)
-                        const maxY = Math.max(0, boardFlick.contentHeight - boardFlick.height)
-                        boardFlick.contentX = Math.max(0, Math.min(maxX, boardFlick.contentX - dx))
-                        boardFlick.contentY = Math.max(0, Math.min(maxY, boardFlick.contentY - dy))
                     }
                 }
 
                 // Empty-state prompt
                 Label {
                     visible: backend.noteCount === 0
-                    x: Math.max(20, (boardFlick.width - implicitWidth) / 2)
-                    y: Math.max(40, (boardFlick.height - implicitHeight) / 2)
+                    x: boardFlick.contentX + Math.max(20, (boardFlick.width - implicitWidth) / 2)
+                    y: boardFlick.contentY + Math.max(40, (boardFlick.height - implicitHeight) / 2)
                     text: qsTr("Double-click anywhere to add a note")
                     font.pixelSize: 12
                     color: pane.mutedColor
