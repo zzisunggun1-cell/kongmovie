@@ -435,7 +435,8 @@ QStringList wrappedLines(const QString &text, const QFont &font, double maxWidth
     return out;
 }
 
-PaginatedScript paginate(const Screenplay::Document &doc, double baseFontPt) {
+PaginatedScript paginate(const Screenplay::Document &doc, double baseFontPt,
+                         double hollywoodRefFontPt) {
     PaginatedScript out;
     out.format = doc.format;
     const double resolvedBase = baseFontPt > 0.0 ? baseFontPt : defaultFontPtFor(doc.format);
@@ -640,8 +641,19 @@ PaginatedScript paginate(const Screenplay::Document &doc, double baseFontPt) {
     out.stats.dialogueCount = dialogueCount;
     out.stats.characterCount = uniqueCharacters.size();
     out.stats.wordCount = wordCount;
-    // Standard rule of thumb: ~1 screenplay page ≈ 1 minute of screen time.
-    out.stats.estimatedMinutes = std::max(1, contentPages);
+    // Standard rule of thumb: ~1 Hollywood screenplay page ≈ 1 minute of screen time.
+    // Unify Korean format to the same Hollywood-page estimate so switching formats
+    // keeps estimated runtime consistent.
+    if (doc.format == Screenplay::FormatStyle::Korean) {
+        Screenplay::Document hollywoodRef = doc;
+        hollywoodRef.format = Screenplay::FormatStyle::Hollywood;
+        const double refPt = (hollywoodRefFontPt > 0.0)
+                               ? hollywoodRefFontPt
+                               : defaultFontPtFor(Screenplay::FormatStyle::Hollywood);
+        out.stats.estimatedMinutes = std::max(1, paginate(hollywoodRef, refPt).stats.pageCount);
+    } else {
+        out.stats.estimatedMinutes = std::max(1, contentPages);
+    }
     return out;
 }
 

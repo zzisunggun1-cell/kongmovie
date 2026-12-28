@@ -845,7 +845,7 @@ void Backend::syncDocumentFromModel() {
 
 void Backend::rebuildDerivedState() {
     syncDocumentFromModel();
-    m_paginated = ScreenplayPrinter::paginate(m_doc, fontSize());
+    m_paginated = ScreenplayPrinter::paginate(m_doc, fontSize(), m_fontSizeHollywood);
 
     // Push per-block page numbers and page-break flags to the editor model so
     // page dividers stay live and match Print Preview / PDF export 1:1.

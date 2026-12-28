@@ -82,7 +82,8 @@ QStringList wrappedLines(const QString &text, const QFont &font, double maxWidth
 
 // Shared layout engine: computes exact page breaks and positions used by both
 // the on-screen Print Preview item and PDF export.
-PaginatedScript paginate(const Screenplay::Document &doc, double baseFontPt = 0.0);
+PaginatedScript paginate(const Screenplay::Document &doc, double baseFontPt = 0.0,
+                         double hollywoodRefFontPt = 0.0);
 
 // Shared vector painter: draws one page onto `painter` within target rectangle
 // (in points, scaled uniformly to fit target).

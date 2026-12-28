@@ -835,6 +835,28 @@ private slots:
         QVERIFY(backend.pageCount() >= 1);
         QVERIFY(backend.estimatedMinutes() >= 1);
 
+        // Switching between Korean and Hollywood keeps estimatedMinutes unified to Hollywood's calculation.
+        QString longScript = "Format: korean\n\n";
+        for (int i = 1; i <= 25; ++i) {
+            longScript += QString("S#%1. 장소 %1 (낮)\n\n"
+                                  "인물이 천천히 걸어 들어와 창밖을 바라본다.\n\n"
+                                  "@민수\n(낮은 목소리로)\n대사 줄 %1입니다. 조금 더 길게 이어지는 대사입니다.\n\n")
+                              .arg(i);
+        }
+        const QString longPath = dir.filePath("runtime_parity.fountain");
+        QVERIFY(write(longPath, longScript.toUtf8()));
+        Backend runtimeBackend(&picker, Screenplay::FormatStyle::Korean);
+        QVERIFY(runtimeBackend.loadFromFile(longPath));
+        QCOMPARE(runtimeBackend.format(), static_cast<int>(Screenplay::FormatStyle::Korean));
+        const int koMinutes = runtimeBackend.estimatedMinutes();
+        const int koPages = runtimeBackend.pageCount();
+        runtimeBackend.setFormat(static_cast<int>(Screenplay::FormatStyle::Hollywood));
+        const int hwMinutes = runtimeBackend.estimatedMinutes();
+        const int hwPages = runtimeBackend.pageCount();
+        QVERIFY(hwPages > koPages);
+        QCOMPARE(koMinutes, hwMinutes);
+        QCOMPARE(hwMinutes, hwPages);
+
         QVERIFY(backend.scenes()[0].toMap()["heading"].toString().contains("첫 장면"));
         backend.moveScene(1, -1);
         QVERIFY(backend.scenes()[0].toMap()["heading"].toString().contains("둘째 장면"));
