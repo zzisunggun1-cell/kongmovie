@@ -692,6 +692,7 @@ ApplicationWindow {
                                         delegate: BlockRow {
                                             koreanMode: backend.format === 1
                                             unitScale: sheetViewport.unitScale
+                                            sheetScale: sheetViewport.sheetScale
                                             pageLeftMarginPt: sheetViewport.leftMarginPt
                                             pageRightMarginPt: sheetViewport.rightMarginPt
                                             paperForeground: theme.foreground

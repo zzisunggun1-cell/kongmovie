@@ -16,6 +16,7 @@ Item {
 
     property bool koreanMode: false
     property real unitScale: 2.0
+    property real sheetScale: 0.667
     property real pageLeftMarginPt: 108.0
     property real pageRightMarginPt: 72.0
     readonly property real uiScale: unitScale * 0.75
@@ -265,9 +266,10 @@ Item {
                 }
             }
 
-            // Subtle element tag on the active non-scene block in Korean mode.
+            // Subtle element tag on indented active blocks (Parenthetical / Dialogue) in Korean mode.
+            // Never draw over left-aligned Character / Transition text where box.leftPt === 0.
             Label {
-                visible: row.isActive && row.blockType !== 0 && row.koreanMode && row.blockType !== 1
+                visible: row.isActive && row.koreanMode && row.box.leftPt > 0
                 anchors.left: parent.left
                 anchors.leftMargin: row.pageLeftMarginPt * row.unitScale
                 anchors.top: parent.top
@@ -299,6 +301,36 @@ Item {
                 font.italic: row.box.italic
                 font.hintingPreference: Font.PreferNoHinting
                 font.capitalization: row.box.uppercase ? Font.AllUppercase : Font.MixedCase
+
+                // Explicit 2-physical-pixel cursor so scaling sheetScale (~0.667) never
+                // drops the 1px default cursor to 0px at pos 0 on bold Scene/Character lines.
+                cursorDelegate: Rectangle {
+                    width: Math.max(2, Math.round(2.0 / Math.max(0.25, row.sheetScale)))
+                    color: theme.accent
+                    visible: editor.activeFocus && editor.cursorVisible
+                    opacity: 1.0
+
+                    Connections {
+                        target: editor
+                        function onCursorRectangleChanged() {
+                            blinkAnim.restart()
+                        }
+                        function onActiveFocusChanged() {
+                            if (editor.activeFocus)
+                                blinkAnim.restart()
+                        }
+                    }
+
+                    SequentialAnimation on opacity {
+                        id: blinkAnim
+                        running: editor.activeFocus && editor.cursorVisible
+                        loops: Animation.Infinite
+                        PropertyAction { value: 1.0 }
+                        PauseAnimation { duration: 530 }
+                        PropertyAction { value: 0.0 }
+                        PauseAnimation { duration: 530 }
+                    }
+                }
 
                 Component.onCompleted: {
                     backend.prepareEditorDocument(textDocument)
