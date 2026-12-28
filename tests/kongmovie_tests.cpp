@@ -1231,12 +1231,18 @@ private slots:
         restoredLayout.setShowCorkboard(false);
         restoredLayout.setCorkboardWidth(0);
 
-        // Synopsis & Character profiles persist in the same per-script sidecar JSON.
-        backend.setSynopsisData("폐건물에서 시작되는 미스터리.", "• 경은 (24)\n- 촬영 감독");
+        // Synopsis & structured Character Profile cards persist in order in sidecar JSON.
+        const QVariantList profiles{
+            QVariantMap{{"name", "경은"}, {"role", "24세 · 촬영감독"}, {"bio", "진실을 쫓는 인물"}},
+            QVariantMap{{"name", "성규"}, {"role", "30대 · 대표"}, {"bio", "비밀을 감춘 연출자"}},
+        };
+        backend.setSynopsisAndCharacters("폐건물에서 시작되는 미스터리.", profiles);
         Backend reloadedSyn(&picker, Screenplay::FormatStyle::Korean);
         QVERIFY(reloadedSyn.loadFromFile(scriptPath));
         QCOMPARE(reloadedSyn.synopsis(), QString("폐건물에서 시작되는 미스터리."));
-        QCOMPARE(reloadedSyn.characterNotes(), QString("• 경은 (24)\n- 촬영 감독"));
+        QCOMPARE(reloadedSyn.characterProfiles().size(), 2);
+        QCOMPARE(reloadedSyn.characterProfiles()[0].toMap().value("name").toString(), QString("경은"));
+        QCOMPARE(reloadedSyn.characterProfiles()[1].toMap().value("name").toString(), QString("성규"));
     }
 
     void fakePickerReportsErrorsAndLoadsFiles() {
@@ -1751,7 +1757,8 @@ private slots:
         QTest::keyClick(window, Qt::Key_Escape);
         QTRY_VERIFY(!pageNumPopup->property("visible").toBool());
 
-        // Open Synopsis & Character Profiles dialog via top button, switch tabs, and dismiss.
+        // Open Synopsis & Character Profiles dialog via top button, import cast as independent cards,
+        // add another card, drag-reorder cards via the drag grip, and dismiss.
         auto *synopsisBtn = item(window->contentItem(), "synopsisBtn");
         auto *synopsisDialog = window->findChild<QObject *>("synopsisDialog");
         QVERIFY(synopsisBtn && synopsisDialog);
@@ -1761,6 +1768,37 @@ private slots:
         QVERIFY(charsTab);
         clickItem(charsTab);
         QCOMPARE(synopsisDialog->property("activeTab").toInt(), 1);
+        auto *importBtn = item(window->contentItem(), "importCastBtn");
+        auto *addCardBtn = item(window->contentItem(), "addCharacterCardBtn");
+        QVERIFY(importBtn && addCardBtn);
+        QTRY_VERIFY(importBtn->isVisible() && addCardBtn->isVisible()
+                    && importBtn->width() > 20 && importBtn->x() > 100 && importBtn->x() < addCardBtn->x());
+        QVERIFY(backend.scriptCharacters().size() >= 2);
+        clickItem(importBtn);
+        QQuickItem *card0 = nullptr;
+        QQuickItem *card1 = nullptr;
+        QTRY_VERIFY((card0 = item(window->contentItem(), "charCard_0")) != nullptr);
+        QTRY_VERIFY((card1 = item(window->contentItem(), "charCard_1")) != nullptr);
+        QTRY_VERIFY(card0->height() > 60 && card1->y() > card0->y());
+        auto *name0Before = item(card0, "charName_0");
+        auto *name1Before = item(card1, "charName_1");
+        QVERIFY(name0Before && name1Before);
+        const QString firstName = name0Before->property("text").toString();
+        const QString secondName = name1Before->property("text").toString();
+        QVERIFY(!firstName.isEmpty() && !secondName.isEmpty() && firstName != secondName);
+
+        // Drag card 0's grip downward past card 1's center to swap order.
+        auto *grip0 = item(card0, "charDragGrip_0");
+        QVERIFY(grip0);
+        const QPoint dragStart = grip0->mapToScene(QPointF(grip0->width() / 2, grip0->height() / 2)).toPoint();
+        const QPoint dragEnd = card1->mapToScene(QPointF(card1->width() / 2, card1->height() * 0.75)).toPoint();
+        QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, dragStart);
+        QTest::mouseMove(window, QPoint(dragStart.x(), (dragStart.y() + dragEnd.y()) / 2), 20);
+        QTest::mouseMove(window, dragEnd, 20);
+        QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, dragEnd);
+        QTRY_COMPARE(item(window->contentItem(), "charName_0")->property("text").toString(), secondName);
+        QTRY_COMPARE(item(window->contentItem(), "charName_1")->property("text").toString(), firstName);
+
         QTest::keyClick(window, Qt::Key_Escape);
         QTRY_VERIFY(!synopsisDialog->property("visible").toBool());
 

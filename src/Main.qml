@@ -1653,13 +1653,18 @@ ApplicationWindow {
         id: synopsisDialog
         objectName: "synopsisDialog"
         anchors.centerIn: Overlay.overlay
-        width: Math.min(720, win.width - 64)
-        height: Math.min(560, win.height - 80)
+        width: Math.min(740, win.width - 64)
+        height: Math.min(580, win.height - 80)
         modal: true
         title: qsTr("Synopsis")
         standardButtons: Dialog.Save | Dialog.Cancel
         Material.roundedScale: theme.radius
         property int activeTab: 0 // 0 = Plot, 1 = Characters
+        property int focusNewCardIndex: -1
+
+        ListModel {
+            id: charProfileModel
+        }
 
         background: Rectangle {
             color: theme.background
@@ -1669,15 +1674,29 @@ ApplicationWindow {
 
         onOpened: {
             synopsisArea.text = backend.synopsis
-            characterNotesArea.text = backend.characterNotes
+            charProfileModel.clear()
+            const list = backend.characterProfiles
+            for (let i = 0; i < list.length; ++i) {
+                const entry = list[i]
+                charProfileModel.append({
+                    name: entry.name || "",
+                    role: entry.role || "",
+                    bio: entry.bio || ""
+                })
+            }
             Qt.callLater(() => {
                 if (activeTab === 0)
                     synopsisArea.forceActiveFocus()
-                else
-                    characterNotesArea.forceActiveFocus()
             })
         }
-        onAccepted: backend.setSynopsisData(synopsisArea.text, characterNotesArea.text)
+        onAccepted: {
+            const out = []
+            for (let i = 0; i < charProfileModel.count; ++i) {
+                const item = charProfileModel.get(i)
+                out.push({ name: item.name, role: item.role, bio: item.bio })
+            }
+            backend.setSynopsisAndCharacters(synopsisArea.text, out)
+        }
 
         ColumnLayout {
             anchors.fill: parent
@@ -1685,7 +1704,7 @@ ApplicationWindow {
             LayoutMirroring.enabled: win.rightToLeft
             LayoutMirroring.childrenInherit: true
 
-            // Tab switcher: Plot / Character profiles + Import cast helper
+            // Tab switcher: Plot / Character profiles + card actions
             RowLayout {
                 Layout.fillWidth: true
                 spacing: 8
@@ -1758,10 +1777,7 @@ ApplicationWindow {
                                 anchors.fill: parent
                                 hoverEnabled: true
                                 cursorShape: Qt.PointingHandCursor
-                                onClicked: {
-                                    synopsisDialog.activeTab = 1
-                                    characterNotesArea.forceActiveFocus()
-                                }
+                                onClicked: synopsisDialog.activeTab = 1
                             }
                         }
                     }
@@ -1777,20 +1793,52 @@ ApplicationWindow {
                     font.pixelSize: 11
                     onClicked: {
                         const cast = backend.scriptCharacters()
-                        let cur = characterNotesArea.text
                         for (let i = 0; i < cast.length; ++i) {
-                            const name = cast[i]
-                            if (cur.indexOf(name) >= 0)
-                                continue
-                            if (cur.length > 0 && !cur.endsWith("\n"))
-                                cur += "\n"
-                            if (cur.length > 0 && !cur.endsWith("\n\n"))
-                                cur += "\n"
-                            cur += "• " + name + "\n- "
+                            const cname = cast[i]
+                            let exists = false
+                            for (let j = 0; j < charProfileModel.count; ++j) {
+                                if (charProfileModel.get(j).name.trim().toLowerCase() === cname.toLowerCase()) {
+                                    exists = true
+                                    break
+                                }
+                            }
+                            if (!exists)
+                                charProfileModel.append({ name: cname, role: "", bio: "" })
                         }
-                        characterNotesArea.text = cur
-                        characterNotesArea.cursorPosition = characterNotesArea.text.length
-                        characterNotesArea.forceActiveFocus()
+                    }
+                }
+
+                Button {
+                    id: addCharCardBtn
+                    objectName: "addCharacterCardBtn"
+                    visible: synopsisDialog.activeTab === 1
+                    implicitHeight: 28
+                    leftPadding: 10
+                    rightPadding: 10
+                    topPadding: 0
+                    bottomPadding: 0
+                    highlighted: true
+                    Material.roundedScale: theme.radius
+                    focusPolicy: Qt.NoFocus
+                    text: "+ " + qsTr("Add character")
+                    onClicked: {
+                        synopsisDialog.focusNewCardIndex = charProfileModel.count
+                        charProfileModel.append({ name: "", role: "", bio: "" })
+                        Qt.callLater(() => charProfileList.positionViewAtEnd())
+                    }
+                    background: Rectangle {
+                        implicitHeight: 28
+                        radius: Math.min(4, theme.radius)
+                        color: addCharCardBtn.pressed ? Qt.darker(theme.accent, 1.12)
+                             : (addCharCardBtn.hovered ? Qt.lighter(theme.accent, 1.08) : theme.accent)
+                    }
+                    contentItem: Label {
+                        text: addCharCardBtn.text
+                        font.pixelSize: 11
+                        font.bold: true
+                        color: theme.accentForeground
+                        horizontalAlignment: Text.AlignHCenter
+                        verticalAlignment: Text.AlignVCenter
                     }
                 }
             }
@@ -1825,27 +1873,245 @@ ApplicationWindow {
                     }
                 }
 
-                // Tab 1: Character Profiles
-                Rectangle {
-                    color: win.paperColor
-                    border.color: win.dividerColor
-                    radius: Math.min(4, theme.radius)
+                // Tab 1: Independent Draggable Character Profile Cards
+                Item {
+                    Label {
+                        anchors.centerIn: parent
+                        visible: charProfileModel.count === 0
+                        text: qsTr("Add a character card or import cast from the script")
+                        font.pixelSize: 12
+                        color: win.mutedColor
+                    }
 
-                    ScrollView {
+                    ListView {
+                        id: charProfileList
+                        objectName: "charProfileList"
                         anchors.fill: parent
-                        anchors.margins: 2
                         clip: true
+                        spacing: 10
+                        boundsBehavior: Flickable.StopAtBounds
+                        model: charProfileModel
 
-                        TextArea {
-                            id: characterNotesArea
-                            objectName: "characterNotesArea"
-                            wrapMode: TextArea.Wrap
-                            font.pixelSize: 13
-                            color: theme.foreground
-                            selectionColor: theme.accent
-                            selectedTextColor: theme.accentForeground
-                            placeholderText: qsTr("Describe each character's age, personality, goal, and relationships...")
-                            background: null
+                        property int draggingIndex: -1
+
+                        ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+
+                        displaced: Transition {
+                            NumberAnimation { properties: "y"; duration: 140; easing.type: Easing.OutCubic }
+                        }
+
+                        delegate: Item {
+                            id: charDelegate
+                            objectName: "charCard_" + index
+                            required property int index
+                            required property string name
+                            required property string role
+                            required property string bio
+
+                            readonly property bool isDragging: charProfileList.draggingIndex === index
+                            width: charProfileList.width - 10
+                            height: cardBox.implicitHeight
+                            z: isDragging ? 50 : 1
+
+                            Rectangle {
+                                id: cardBox
+                                width: parent.width
+                                implicitHeight: cardCol.implicitHeight
+                                radius: Math.min(5, Math.max(2, theme.radius))
+                                color: win.paperColor
+                                border.color: charDelegate.isDragging ? theme.accent : win.dividerColor
+                                border.width: charDelegate.isDragging ? 2 : 1
+
+                                ColumnLayout {
+                                    id: cardCol
+                                    anchors.left: parent.left
+                                    anchors.right: parent.right
+                                    spacing: 0
+
+                                    // Card header: drag handle + Name + Age/Role + Delete
+                                    Rectangle {
+                                        Layout.fillWidth: true
+                                        Layout.preferredHeight: 34
+                                        topLeftRadius: cardBox.radius
+                                        topRightRadius: cardBox.radius
+                                        color: win.chromeColor
+
+                                        RowLayout {
+                                            anchors.fill: parent
+                                            anchors.leftMargin: 6
+                                            anchors.rightMargin: 6
+                                            spacing: 8
+
+                                            // Drag handle (vertical reorder)
+                                            Rectangle {
+                                                id: dragGrip
+                                                objectName: "charDragGrip_" + charDelegate.index
+                                                Layout.preferredWidth: 24
+                                                Layout.preferredHeight: 24
+                                                radius: Math.min(3, theme.radius)
+                                                color: gripMouse.containsMouse || charDelegate.isDragging
+                                                       ? Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.10)
+                                                       : "transparent"
+
+                                                Label {
+                                                    anchors.centerIn: parent
+                                                    text: "⋮⋮"
+                                                    font.pixelSize: 13
+                                                    font.bold: true
+                                                    color: charDelegate.isDragging ? theme.accent : win.mutedColor
+                                                }
+
+                                                MouseArea {
+                                                    id: gripMouse
+                                                    anchors.fill: parent
+                                                    hoverEnabled: true
+                                                    preventStealing: true
+                                                    cursorShape: pressed ? Qt.ClosedHandCursor : Qt.OpenHandCursor
+
+                                                    property real startSceneY: 0
+                                                    property real origCardY: 0
+
+                                                    onPressed: (mouse) => {
+                                                        charProfileList.draggingIndex = charDelegate.index
+                                                        startSceneY = mapToItem(charProfileList.contentItem, mouse.x, mouse.y).y
+                                                        origCardY = cardBox.y
+                                                    }
+                                                    onPositionChanged: (mouse) => {
+                                                        if (!pressed || charProfileList.draggingIndex < 0)
+                                                            return
+                                                        const ptY = mapToItem(charProfileList.contentItem, mouse.x, mouse.y).y
+                                                        cardBox.y = origCardY + (ptY - startSceneY)
+                                                        const centerY = charDelegate.y + cardBox.y + cardBox.height * 0.5
+                                                        const targetIdx = charProfileList.indexAt(charProfileList.width * 0.5,
+                                                                                                  Math.max(4, Math.min(charProfileList.contentHeight - 4, centerY)))
+                                                        if (targetIdx >= 0 && targetIdx !== charDelegate.index) {
+                                                            const oldY = charDelegate.y
+                                                            charProfileModel.move(charDelegate.index, targetIdx, 1)
+                                                            charProfileList.draggingIndex = targetIdx
+                                                            const deltaY = charDelegate.y - oldY
+                                                            startSceneY += deltaY
+                                                            cardBox.y -= deltaY
+                                                        }
+                                                    }
+                                                    onReleased: {
+                                                        cardBox.y = 0
+                                                        charProfileList.draggingIndex = -1
+                                                    }
+                                                    onCanceled: {
+                                                        cardBox.y = 0
+                                                        charProfileList.draggingIndex = -1
+                                                    }
+                                                }
+
+                                                ToolTip.visible: gripMouse.containsMouse && !gripMouse.pressed
+                                                ToolTip.delay: 400
+                                                ToolTip.text: qsTr("Drag to reorder")
+                                            }
+
+                                            TextInput {
+                                                id: charNameInput
+                                                objectName: "charName_" + charDelegate.index
+                                                Layout.preferredWidth: 160
+                                                font.pixelSize: 13
+                                                font.bold: true
+                                                color: theme.foreground
+                                                selectionColor: theme.accent
+                                                selectedTextColor: theme.accentForeground
+                                                selectByMouse: true
+                                                clip: true
+                                                text: charDelegate.name
+                                                onTextEdited: charProfileModel.setProperty(charDelegate.index, "name", text)
+
+                                                Component.onCompleted: {
+                                                    if (synopsisDialog.focusNewCardIndex === charDelegate.index) {
+                                                        synopsisDialog.focusNewCardIndex = -1
+                                                        Qt.callLater(() => charNameInput.forceActiveFocus())
+                                                    }
+                                                }
+
+                                                Label {
+                                                    anchors.fill: parent
+                                                    visible: charNameInput.text.length === 0 && !charNameInput.inputMethodComposing
+                                                    text: qsTr("Character name")
+                                                    font: charNameInput.font
+                                                    color: win.mutedColor
+                                                    elide: Text.ElideRight
+                                                }
+                                            }
+
+                                            Rectangle {
+                                                Layout.preferredWidth: 1
+                                                Layout.preferredHeight: 16
+                                                color: win.dividerColor
+                                            }
+
+                                            TextInput {
+                                                id: charRoleInput
+                                                objectName: "charRole_" + charDelegate.index
+                                                Layout.fillWidth: true
+                                                font.pixelSize: 12
+                                                color: theme.foreground
+                                                selectionColor: theme.accent
+                                                selectedTextColor: theme.accentForeground
+                                                selectByMouse: true
+                                                clip: true
+                                                text: charDelegate.role
+                                                onTextEdited: charProfileModel.setProperty(charDelegate.index, "role", text)
+
+                                                Label {
+                                                    anchors.fill: parent
+                                                    visible: charRoleInput.text.length === 0 && !charRoleInput.inputMethodComposing
+                                                    text: qsTr("Age / role")
+                                                    font: charRoleInput.font
+                                                    color: win.mutedColor
+                                                    elide: Text.ElideRight
+                                                }
+                                            }
+
+                                            ToolButton {
+                                                objectName: "deleteCharCardBtn_" + charDelegate.index
+                                                implicitWidth: 24
+                                                implicitHeight: 24
+                                                padding: 0
+                                                focusPolicy: Qt.NoFocus
+                                                text: "×"
+                                                font.pixelSize: 14
+                                                onClicked: charProfileModel.remove(charDelegate.index, 1)
+                                                ToolTip.visible: hovered
+                                                ToolTip.delay: 400
+                                                ToolTip.text: qsTr("Delete character")
+                                            }
+                                        }
+                                    }
+
+                                    Rectangle {
+                                        Layout.fillWidth: true
+                                        Layout.preferredHeight: 1
+                                        color: win.dividerColor
+                                    }
+
+                                    // Character profile details (auto-expanding multi-line box)
+                                    TextArea {
+                                        id: charBioInput
+                                        objectName: "charBio_" + charDelegate.index
+                                        Layout.fillWidth: true
+                                        Layout.minimumHeight: 72
+                                        wrapMode: TextArea.Wrap
+                                        font.pixelSize: 12
+                                        color: theme.foreground
+                                        selectionColor: theme.accent
+                                        selectedTextColor: theme.accentForeground
+                                        placeholderText: qsTr("Describe each character's age, personality, goal, and relationships...")
+                                        background: null
+                                        padding: 10
+                                        text: charDelegate.bio
+                                        onTextChanged: {
+                                            if (text !== charDelegate.bio)
+                                                charProfileModel.setProperty(charDelegate.index, "bio", text)
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }

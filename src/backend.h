@@ -165,6 +165,7 @@ class Backend : public QObject {
     // Per-script synopsis & character profiles (stored in sidecar .notes.json)
     Q_PROPERTY(QString synopsis READ synopsis NOTIFY synopsisChanged)
     Q_PROPERTY(QString characterNotes READ characterNotes NOTIFY synopsisChanged)
+    Q_PROPERTY(QVariantList characterProfiles READ characterProfiles NOTIFY synopsisChanged)
 
     // Localized status / error message (rebuilt on language switch).
     Q_PROPERTY(QString statusMessage READ statusMessage NOTIFY statusChanged)
@@ -236,6 +237,7 @@ public:
     void setCorkboardWidth(int width);
     QString synopsis() const { return m_synopsis; }
     QString characterNotes() const { return m_characterNotes; }
+    QVariantList characterProfiles() const { return m_characterProfiles; }
     SpellChecker *spellChecker() { return &m_spellChecker; }
     void startSpellChecker();
     QString statusMessage() const;
@@ -299,6 +301,7 @@ public:
     Q_INVOKABLE void bringNoteToFront(const QString &id);
     Q_INVOKABLE void removeNote(const QString &id);
     Q_INVOKABLE void setSynopsisData(const QString &synopsis, const QString &characterNotes);
+    Q_INVOKABLE void setSynopsisAndCharacters(const QString &synopsis, const QVariantList &profiles);
     Q_INVOKABLE QStringList scriptCharacters() const;
     Q_INVOKABLE QString lastFilePath() const;
 
@@ -395,6 +398,7 @@ private:
     int m_corkboardWidth = 0;
     QString m_synopsis;
     QString m_characterNotes;
+    QVariantList m_characterProfiles;
 
     int m_focusRequestId = 0;
     int m_focusRequestBlock = 0;

@@ -878,6 +878,30 @@ void Backend::setSynopsisData(const QString &synopsis, const QString &characterN
     saveNotesToSidecar();
 }
 
+void Backend::setSynopsisAndCharacters(const QString &synopsis, const QVariantList &profiles) {
+    QVariantList cleaned;
+    for (const QVariant &v : profiles) {
+        const QVariantMap m = v.toMap();
+        const QString name = m.value(QStringLiteral("name")).toString();
+        const QString role = m.value(QStringLiteral("role")).toString();
+        const QString bio = m.value(QStringLiteral("bio")).toString();
+        if (name.trimmed().isEmpty() && role.trimmed().isEmpty() && bio.trimmed().isEmpty())
+            continue;
+        cleaned.push_back(QVariantMap{
+            {QStringLiteral("name"), name},
+            {QStringLiteral("role"), role},
+            {QStringLiteral("bio"), bio},
+        });
+    }
+    if (m_synopsis == synopsis && m_characterProfiles == cleaned && m_characterNotes.isEmpty())
+        return;
+    m_synopsis = synopsis;
+    m_characterProfiles = cleaned;
+    m_characterNotes.clear();
+    emit synopsisChanged();
+    saveNotesToSidecar();
+}
+
 QStringList Backend::scriptCharacters() const {
     QStringList names;
     QSet<QString> seen;
@@ -906,6 +930,7 @@ void Backend::loadNotesForFile(const QString &scriptPath) {
     QVector<NoteCard> loaded;
     QString loadedSynopsis;
     QString loadedCharacterNotes;
+    QVariantList loadedProfiles;
     const QString path = notesFilePathFor(scriptPath);
     if (!path.isEmpty()) {
         QFile file(path);
@@ -913,6 +938,22 @@ void Backend::loadNotesForFile(const QString &scriptPath) {
             const QJsonObject root = QJsonDocument::fromJson(file.readAll()).object();
             loadedSynopsis = root.value(QStringLiteral("synopsis")).toString();
             loadedCharacterNotes = root.value(QStringLiteral("characterNotes")).toString();
+            const QJsonArray profArr = root.value(QStringLiteral("characterProfiles")).toArray();
+            for (const QJsonValue &v : profArr) {
+                const QJsonObject o = v.toObject();
+                loadedProfiles.push_back(QVariantMap{
+                    {QStringLiteral("name"), o.value(QStringLiteral("name")).toString()},
+                    {QStringLiteral("role"), o.value(QStringLiteral("role")).toString()},
+                    {QStringLiteral("bio"), o.value(QStringLiteral("bio")).toString()},
+                });
+            }
+            if (loadedProfiles.isEmpty() && !loadedCharacterNotes.trimmed().isEmpty()) {
+                loadedProfiles.push_back(QVariantMap{
+                    {QStringLiteral("name"), QString()},
+                    {QStringLiteral("role"), QString()},
+                    {QStringLiteral("bio"), loadedCharacterNotes},
+                });
+            }
             const QJsonArray arr = root.value(QStringLiteral("notes")).toArray();
             for (const QJsonValue &v : arr) {
                 const QJsonObject o = v.toObject();
@@ -934,6 +975,7 @@ void Backend::loadNotesForFile(const QString &scriptPath) {
     m_noteModel.resetNotes(loaded);
     m_synopsis = loadedSynopsis;
     m_characterNotes = loadedCharacterNotes;
+    m_characterProfiles = loadedProfiles;
     emit notesChanged();
     emit synopsisChanged();
 }
@@ -943,7 +985,8 @@ void Backend::saveNotesToSidecar() const {
         return;
     const QString path = notesFilePathFor(m_filePath);
     const auto &notes = m_noteModel.notes();
-    if (notes.isEmpty() && m_synopsis.trimmed().isEmpty() && m_characterNotes.trimmed().isEmpty()) {
+    if (notes.isEmpty() && m_synopsis.trimmed().isEmpty() && m_characterNotes.trimmed().isEmpty()
+        && m_characterProfiles.isEmpty()) {
         if (QFileInfo::exists(path))
             QFile::remove(path);
         return;
@@ -966,6 +1009,18 @@ void Backend::saveNotesToSidecar() const {
         root.insert(QStringLiteral("synopsis"), m_synopsis);
     if (!m_characterNotes.isEmpty())
         root.insert(QStringLiteral("characterNotes"), m_characterNotes);
+    if (!m_characterProfiles.isEmpty()) {
+        QJsonArray profArr;
+        for (const QVariant &v : m_characterProfiles) {
+            const QVariantMap m = v.toMap();
+            profArr.push_back(QJsonObject{
+                {QStringLiteral("name"), m.value(QStringLiteral("name")).toString()},
+                {QStringLiteral("role"), m.value(QStringLiteral("role")).toString()},
+                {QStringLiteral("bio"), m.value(QStringLiteral("bio")).toString()},
+            });
+        }
+        root.insert(QStringLiteral("characterProfiles"), profArr);
+    }
     const QByteArray bytes = QJsonDocument(root).toJson(QJsonDocument::Indented);
     QSaveFile file(path);
     file.setDirectWriteFallback(false);
@@ -1165,6 +1220,7 @@ void Backend::newDocument() {
     m_noteModel.resetNotes({});
     m_synopsis.clear();
     m_characterNotes.clear();
+    m_characterProfiles.clear();
     emit notesChanged();
     emit synopsisChanged();
     m_filePath.clear();
