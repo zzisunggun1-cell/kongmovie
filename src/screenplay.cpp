@@ -26,7 +26,7 @@ const QRegularExpression &koreanHeadingRe() {
 
 const QRegularExpression &transitionLineRe() {
     static const QRegularExpression re(
-        R"(^(?:[A-Z0-9\s\-']+TO:|FADE\s+(?:IN|OUT|TO\s+BLACK)\.?|CUT\s+TO\s+BLACK\.?|암전\.?|페이드\s*(?:인|아웃)\.?)$)");
+        R"(^(?:[A-Z0-9\s\-']+TO:|FADE\s+(?:IN|OUT|TO\s+BLACK)[:.]?|CUT\s+TO\s+BLACK[:.]?|암전\.?|페이드\s*(?:인|아웃)\.?)$)");
     return re;
 }
 
@@ -679,6 +679,73 @@ QStringList suggestLocations(const QVector<Block> &blocks, const QString &prefix
     }
 
     return results;
+}
+
+QStringList suggestTransitions(const QVector<Block> &blocks, const QString &prefix, FormatStyle format,
+                               int excludeBlock) {
+    QStringList defaults{
+        QStringLiteral("CUT TO:"),
+        QStringLiteral("FADE IN:"),
+        QStringLiteral("FADE OUT."),
+        QStringLiteral("FADE TO BLACK."),
+        QStringLiteral("DISSOLVE TO:"),
+        QStringLiteral("SMASH CUT TO:"),
+        QStringLiteral("MATCH CUT TO:"),
+    };
+    if (format == FormatStyle::Korean) {
+        defaults << QStringLiteral("암전.")
+                 << QStringLiteral("페이드 인.")
+                 << QStringLiteral("페이드 아웃.")
+                 << QStringLiteral("CUT TO BLACK.");
+    } else {
+        defaults << QStringLiteral("CUT TO BLACK.");
+    }
+
+    QStringList candidates;
+    QSet<QString> seen;
+    auto addCandidate = [&](const QString &value) {
+        const QString trimmed = value.trimmed();
+        if (trimmed.isEmpty())
+            return;
+        const QString key = trimmed.toLower();
+        if (seen.contains(key))
+            return;
+        seen.insert(key);
+        candidates.push_back(trimmed);
+    };
+
+    for (const QString &d : defaults)
+        addCandidate(d);
+
+    for (int i = 0; i < blocks.size(); ++i) {
+        if (i == excludeBlock || blocks[i].type != BlockType::Transition)
+            continue;
+        addCandidate(blocks[i].text);
+    }
+
+    const QString needle = prefix.trimmed().toLower();
+    if (needle.isEmpty()) {
+        if (candidates.size() > 10)
+            candidates.resize(10);
+        return candidates;
+    }
+
+    QStringList prefixMatches;
+    QStringList containsMatches;
+    for (const QString &c : candidates) {
+        const QString key = c.toLower();
+        if (key == needle)
+            continue;
+        if (key.startsWith(needle))
+            prefixMatches.push_back(c);
+        else if (key.contains(needle))
+            containsMatches.push_back(c);
+    }
+
+    QStringList matched = prefixMatches + containsMatches;
+    if (matched.size() > 8)
+        matched.resize(8);
+    return matched;
 }
 
 QString typeKey(BlockType type) {

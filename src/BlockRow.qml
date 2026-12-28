@@ -44,9 +44,11 @@ Item {
     }
 
     readonly property bool showSuggestions: isActive && !suggestionsDismissed
-                                            && (blockType === 0 || blockType === 2)
+                                            && (blockType === 0 || blockType === 2 || blockType === 5)
                                             && backend.suggestions.length > 0
                                             && editor.activeFocus
+    readonly property real suggestionPopupWidth: Math.min((box.alignRight ? 220 : 300) * uiScale,
+                                                          box.widthPt * unitScale)
 
     readonly property real topSpace: {
         if (index === 0 || showPageBreak) return 0
@@ -481,13 +483,16 @@ Item {
         }
     }
 
-    // Inline autocomplete popup for Character & Scene Heading blocks.
+    // Inline autocomplete popup for Character, Scene Heading & Transition blocks.
     Rectangle {
+        objectName: "suggestionPopup_" + row.index
         visible: row.showSuggestions
         anchors.top: contentCol.bottom
         anchors.topMargin: 2 * row.uiScale
-        x: (row.pageLeftMarginPt + row.box.leftPt) * row.unitScale
-        width: Math.min(300 * row.uiScale, row.box.widthPt * row.unitScale)
+        x: row.box.alignRight
+           ? (row.pageLeftMarginPt + row.box.leftPt + row.box.widthPt) * row.unitScale - row.suggestionPopupWidth
+           : (row.pageLeftMarginPt + row.box.leftPt) * row.unitScale
+        width: row.suggestionPopupWidth
         height: suggestionCol.implicitHeight + 8 * row.uiScale
         radius: Math.min(4, theme.radius) * row.uiScale
         color: row.popupBg
@@ -508,11 +513,16 @@ Item {
                 delegate: Rectangle {
                     required property int index
                     required property string modelData
+                    objectName: "suggestionItem_" + index
 
                     width: suggestionCol.width
-                    height: 28 * row.uiScale
+                    height: 26 * row.uiScale
                     radius: Math.min(3, theme.radius) * row.uiScale
-                    color: row.suggestionPicked && index === row.suggestionIndex ? theme.accent : "transparent"
+                    color: row.suggestionPicked && index === row.suggestionIndex
+                           ? theme.accent
+                           : (suggestionMouse.containsMouse
+                              ? Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.08)
+                              : "transparent")
 
                     Label {
                         anchors.fill: parent
@@ -528,7 +538,10 @@ Item {
                     }
 
                     MouseArea {
+                        id: suggestionMouse
                         anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
                         onClicked: backend.applySuggestion(row.index, modelData)
                     }
                 }

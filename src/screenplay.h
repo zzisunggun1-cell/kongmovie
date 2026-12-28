@@ -91,6 +91,8 @@ QString normalizeCharacter(const QString &name);
 QStringList suggestCharacters(const QVector<Block> &blocks, const QString &prefix, int excludeBlock = -1);
 QStringList suggestLocations(const QVector<Block> &blocks, const QString &prefix, FormatStyle format,
                              int nextSceneNumber, int excludeBlock = -1);
+QStringList suggestTransitions(const QVector<Block> &blocks, const QString &prefix, FormatStyle format,
+                               int excludeBlock = -1);
 
 // Helpers for block type metadata.
 QString typeKey(BlockType type);

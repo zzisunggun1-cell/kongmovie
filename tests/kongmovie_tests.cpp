@@ -809,6 +809,32 @@ private slots:
         const QStringList tods = Screenplay::suggestLocations(blocks, "S#2. 카페 (", Screenplay::FormatStyle::Korean, 2);
         QVERIFY(tods.contains("S#2. 카페 (낮)"));
         QVERIFY(tods.contains("S#2. 카페 (밤)"));
+
+        const QStringList hwTrans = Screenplay::suggestTransitions(blocks, "", Screenplay::FormatStyle::Hollywood);
+        QVERIFY(hwTrans.contains("CUT TO:"));
+        QVERIFY(hwTrans.contains("FADE IN:"));
+        QVERIFY(hwTrans.contains("FADE OUT."));
+        QVERIFY(hwTrans.contains("DISSOLVE TO:"));
+
+        const QStringList koTrans = Screenplay::suggestTransitions(blocks, "", Screenplay::FormatStyle::Korean);
+        QVERIFY(koTrans.contains("CUT TO:"));
+        QVERIFY(koTrans.contains("FADE IN:"));
+        QVERIFY(koTrans.contains("FADE OUT."));
+        QVERIFY(koTrans.contains("암전."));
+
+        const QStringList fadeTrans = Screenplay::suggestTransitions(blocks, "fade", Screenplay::FormatStyle::Hollywood);
+        QVERIFY(fadeTrans.contains("FADE IN:"));
+        QVERIFY(fadeTrans.contains("FADE OUT."));
+        QVERIFY(!fadeTrans.contains("CUT TO:"));
+        QVERIFY(Screenplay::suggestTransitions(blocks, "FADE OUT.", Screenplay::FormatStyle::Hollywood).isEmpty());
+
+        // Ensure FADE IN: round-trips cleanly as a Transition in Fountain.
+        Screenplay::Document fadeDoc;
+        fadeDoc.blocks = {{Screenplay::BlockType::Transition, "FADE IN:"}};
+        const Screenplay::Document reparsed = Screenplay::parseFountain(Screenplay::toFountain(fadeDoc));
+        QCOMPARE(reparsed.blocks.size(), 1);
+        QCOMPARE(reparsed.blocks.first().type, Screenplay::BlockType::Transition);
+        QCOMPARE(reparsed.blocks.first().text, QString("FADE IN:"));
     }
 
     void sceneNavigatorReordersScenesAndCountsStats() {
@@ -1250,6 +1276,24 @@ private slots:
         QTest::keyClick(window, Qt::Key_Tab); // Parenthetical -> Dialogue
         QCOMPARE(backend.activeBlockType(), static_cast<int>(Screenplay::BlockType::Dialogue));
         QCOMPARE(backend.blockModel()->data(backend.blockModel()->index(3), BlockModel::TextRole).toString(), QString());
+
+        // Switching to Transition opens transition suggestions (CUT TO:, FADE IN:, FADE OUT., ...)
+        // and clicking an option fills the block cleanly.
+        QTest::keyClick(window, Qt::Key_6, Qt::ControlModifier);
+        QCOMPARE(backend.activeBlockType(), static_cast<int>(Screenplay::BlockType::Transition));
+        QVERIFY(backend.suggestions().contains("CUT TO:"));
+        QVERIFY(backend.suggestions().contains("FADE IN:"));
+        QVERIFY(backend.suggestions().contains("FADE OUT."));
+        auto *transPopup = item(window->contentItem(), "suggestionPopup_3");
+        QVERIFY(transPopup);
+        QTRY_VERIFY(transPopup->property("visible").toBool());
+        auto *fadeInOption = item(transPopup, "suggestionItem_1");
+        QVERIFY(fadeInOption);
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
+                          fadeInOption->mapToScene(QPointF(fadeInOption->width() / 2, fadeInOption->height() / 2)).toPoint());
+        QCOMPARE(backend.blockModel()->data(backend.blockModel()->index(3), BlockModel::TextRole).toString(),
+                 QString("FADE IN:"));
+        QTRY_VERIFY(!transPopup->property("visible").toBool());
 
         // Toggle Hollywood -> Korean format via shortcut.
         QTest::keyClick(window, Qt::Key_F, Qt::ControlModifier | Qt::ShiftModifier);

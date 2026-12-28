@@ -953,6 +953,8 @@ void Backend::updateSuggestions(int index) {
         } else if (b.type == Screenplay::BlockType::SceneHeading) {
             const int sceneNum = m_model.nextSceneNumberBefore(index);
             next = Screenplay::suggestLocations(blocks, b.text, m_doc.format, sceneNum, index);
+        } else if (b.type == Screenplay::BlockType::Transition) {
+            next = Screenplay::suggestTransitions(blocks, b.text, m_doc.format, index);
         }
     }
     if (next == m_suggestions)
