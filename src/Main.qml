@@ -595,6 +595,12 @@ ApplicationWindow {
                                             }
                                         }
 
+                                        Translate {
+                                            id: editorOverscrollTx
+                                            y: editorScroller.overscroll / sheetViewport.sheetScale
+                                        }
+                                        Component.onCompleted: contentItem.transform = [editorOverscrollTx]
+
                                         // Generous space below the last line (Final Draft style) so
                                         // a newly started page can always scroll right to the top.
                                         footer: Item {
@@ -858,6 +864,12 @@ ApplicationWindow {
                                         previewList.programmaticJump = false
                                     }
                                 }
+
+                                Translate {
+                                    id: previewOverscrollTx
+                                    y: previewScroller.overscroll
+                                }
+                                Component.onCompleted: contentItem.transform = [previewOverscrollTx]
 
                                 NumberAnimation {
                                     id: previewScrollAnim

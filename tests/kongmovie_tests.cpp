@@ -309,16 +309,42 @@ private slots:
             QTest::qWait(12);
         }
         const double beforeCoastY = blockList->property("contentY").toDouble();
-        QVERIFY2(beforeCoastY > startY + 150.0,
-                 qPrintable(QString("Expected immediate touchpad scroll: start=%1 now=%2").arg(startY).arg(beforeCoastY)));
+        QVERIFY2(beforeCoastY > startY + 400.0,
+                 qPrintable(QString("Expected brisk touchpad scroll: start=%1 now=%2").arg(startY).arg(beforeCoastY)));
 
         sendWheel(editorCenter, QPoint(0, 0), QPoint(0, 0), Qt::ScrollEnd);
-        QTRY_VERIFY_WITH_TIMEOUT(blockList->property("contentY").toDouble() > beforeCoastY + 40.0, 600);
+        QTRY_VERIFY_WITH_TIMEOUT(blockList->property("contentY").toDouble() > beforeCoastY + 120.0, 700);
 
-        // Discrete mouse wheel smoothly eases back upward.
+        // Discrete mouse wheel smoothly eases back upward, strictly bounded (no overscroll).
+        auto *editorScroller = window->findChild<QObject *>("editorScroller");
+        QVERIFY(editorScroller);
         const double afterCoastY = blockList->property("contentY").toDouble();
         sendWheel(editorCenter, QPoint(0, 0), QPoint(0, 240), Qt::NoScrollPhase);
-        QTRY_VERIFY_WITH_TIMEOUT(blockList->property("contentY").toDouble() < afterCoastY - 80.0, 600);
+        QTRY_VERIFY_WITH_TIMEOUT(blockList->property("contentY").toDouble() < afterCoastY - 120.0, 600);
+
+        // Scroll back to top edge and verify mouse wheel NEVER overscrolls.
+        blockList->setProperty("contentY", blockList->property("originY"));
+        sendWheel(editorCenter, QPoint(0, 0), QPoint(0, 360), Qt::NoScrollPhase);
+        QTest::qWait(80);
+        QVERIFY(blockList->property("contentY").toDouble() >= blockList->property("originY").toDouble() - 0.5);
+        QCOMPARE(editorScroller->property("overscroll").toDouble(), 0.0);
+
+        // Touchpad pulling past the top edge stretches contentItem elastically and springs back on release.
+        auto *contentItem = blockList->property("contentItem").value<QQuickItem *>();
+        QVERIFY(contentItem);
+        const double restContentY = contentItem->mapToItem(blockList, QPointF(0, 0)).y();
+        sendWheel(editorCenter, QPoint(0, 40), QPoint(0, 40), Qt::ScrollBegin);
+        sendWheel(editorCenter, QPoint(0, 40), QPoint(0, 40), Qt::ScrollUpdate);
+        QVERIFY2(editorScroller->property("overscroll").toDouble() > 15.0,
+                 qPrintable(QString("Expected touchpad elastic overscroll, got %1")
+                                .arg(editorScroller->property("overscroll").toDouble())));
+        const double stretchedContentY = contentItem->mapToItem(blockList, QPointF(0, 0)).y();
+        QVERIFY2(stretchedContentY > restContentY + 15.0,
+                 qPrintable(QString("Expected visual elastic stretch: rest=%1 stretched=%2")
+                                .arg(restContentY).arg(stretchedContentY)));
+        sendWheel(editorCenter, QPoint(0, 0), QPoint(0, 0), Qt::ScrollEnd);
+        QTRY_VERIFY_WITH_TIMEOUT(std::abs(editorScroller->property("overscroll").toDouble()) < 0.5, 900);
+        QTRY_VERIFY_WITH_TIMEOUT(std::abs(contentItem->mapToItem(blockList, QPointF(0, 0)).y() - restContentY) < 1.0, 900);
 
         // 2. Switch to Print Preview and test arrow-key page navigation.
         QTest::keyClick(window, Qt::Key_P, Qt::ControlModifier);
