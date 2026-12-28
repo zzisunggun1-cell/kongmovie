@@ -415,9 +415,10 @@ bool Backend::loadFromFile(const QString &path) {
     m_doc = Screenplay::parseFountain(text, m_defaultFormat);
     m_model.resetBlocks(m_doc.blocks);
     m_filePath = QFileInfo(path).absoluteFilePath();
-    {
+    if (qEnvironmentVariableIsEmpty("OMARCHY_LOOK_SCREENSHOT")) {
         QSettings settings("kongmovie", "kongmovie");
         settings.setValue("lastFilePath", m_filePath);
+        settings.sync();
     }
     m_savedFountain = Screenplay::toFountain(m_doc);
     m_undoStack.clear();
@@ -459,9 +460,10 @@ bool Backend::saveToFile(const QString &path) {
     }
 
     m_filePath = QFileInfo(path).absoluteFilePath();
-    {
+    if (qEnvironmentVariableIsEmpty("OMARCHY_LOOK_SCREENSHOT")) {
         QSettings settings("kongmovie", "kongmovie");
         settings.setValue("lastFilePath", m_filePath);
+        settings.sync();
     }
     m_savedFountain = content;
     emit fileChanged();

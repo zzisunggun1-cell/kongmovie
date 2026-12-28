@@ -12,6 +12,7 @@
 #include <QQuickTextDocument>
 #include <QQuickWindow>
 #include <QRegularExpression>
+#include <QSettings>
 #include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QTextBlock>
@@ -183,9 +184,14 @@ public:
 class KongMovieTests : public QObject {
     Q_OBJECT
 
+    QTemporaryDir m_settingsDir;
+
 private slots:
     void initTestCase() {
         QStandardPaths::setTestModeEnabled(true);
+        QVERIFY(m_settingsDir.isValid());
+        // Never touch the user's real ~/.config/kongmovie/kongmovie.conf during tests.
+        QSettings::setPath(QSettings::NativeFormat, QSettings::UserScope, m_settingsDir.path());
         QQuickStyle::setStyle("Material");
         qmlRegisterType<ScreenplayPagePreview>("KongMovie", 1, 0, "ScreenplayPagePreview");
         qmlRegisterType<SmoothScroller>("KongMovie", 1, 0, "SmoothScroller");
@@ -294,6 +300,7 @@ private slots:
         // 1. Touchpad scroll with kinetic coasting in the Editor.
         auto *blockList = item(window->contentItem(), "blockList");
         QVERIFY(blockList);
+        QTest::qWait(30); // Let initial loadFromFile focus settle before testing user scroll.
         const QPointF editorCenter = blockList->mapToScene(QPointF(blockList->width() / 2, blockList->height() / 2));
         const double startY = blockList->property("contentY").toDouble();
 
@@ -412,9 +419,10 @@ private slots:
     void remembersAndResumesLastFile() {
         QTemporaryDir dir;
         const QString fileA = dir.filePath("a.fountain");
-        const QString fileB = dir.filePath("b.fountain");
+        QVERIFY(QDir(dir.path()).mkpath(QStringLiteral("콩무비")));
+        const QString fileB = dir.filePath(QStringLiteral("콩무비/테스트.fountain"));
         QVERIFY(write(fileA, "INT. ROOM A - DAY\n\nFirst.\n"));
-        QVERIFY(write(fileB, "INT. ROOM B - NIGHT\n\nSecond.\n"));
+        QVERIFY(write(fileB, "S#1. 방 (밤)\n\n두 번째.\n"));
 
         FakeFilePicker picker;
         Backend backend(&picker, Screenplay::FormatStyle::Hollywood);
@@ -424,9 +432,14 @@ private slots:
         QVERIFY(backend.loadFromFile(fileB));
         QCOMPARE(backend.lastFilePath(), QFileInfo(fileB).absoluteFilePath());
 
-        // Starting a fresh unsaved document preserves the last real file path.
+        // Starting a fresh unsaved document preserves the last real file path,
+        // and a fresh Backend instance reads the Korean path back cleanly.
         backend.newDocument();
         QCOMPARE(backend.lastFilePath(), QFileInfo(fileB).absoluteFilePath());
+        Backend reopened(&picker, Screenplay::FormatStyle::Hollywood);
+        QCOMPARE(reopened.lastFilePath(), QFileInfo(fileB).absoluteFilePath());
+        QVERIFY(reopened.loadFromFile(reopened.lastFilePath()));
+        QCOMPARE(reopened.fileName(), QStringLiteral("테스트.fountain"));
     }
 
     void blockModelExposesPageBreaksAndAutoScrolls() {
