@@ -871,17 +871,19 @@ private slots:
         QVERIFY(write(scriptPath,
                       "Format: korean\n\n"
                       "S#1. 화면을 본다\n\n"
-                      "경은이 맟춤법 화면을 hello wrld 본다.\n\n"
+                      "경은이 경은입니다 경은이에요 경은이가 경은씨입니다 맟춤법 화면을 hello wrld 본다.\n\n"
                       "@경은\n"
                       "hello world\n\n"
                       "CUT TO:\n"));
         QVERIFY(backend.loadFromFile(scriptPath));
 
-        // Character name + particle ("경은이") and Transition ("CUT TO:") are ignored;
-        // only "맟춤법" and "wrld" are flagged.
+        // Character name + particles/copulas ("경은이", "경은입니다", "경은이에요", "경은이가", "경은씨입니다")
+        // and Transition ("CUT TO:") are ignored; only "맟춤법" and "wrld" are flagged.
         QCOMPARE(backend.spellingErrorCount(), 2);
 
-        const QVariantMap koInfo = backend.spellInfoAt(1, 5);
+        const int typoOffset = backend.blockModel()->data(backend.blockModel()->index(1), BlockModel::TextRole)
+                                   .toString().indexOf("맟춤법");
+        const QVariantMap koInfo = backend.spellInfoAt(1, typoOffset + 1);
         QVERIFY(koInfo.value("misspelled").toBool());
         QCOMPARE(koInfo.value("word").toString(), QString("맟춤법"));
         QVERIFY(koInfo.value("suggestions").toStringList().contains("맞춤법"));

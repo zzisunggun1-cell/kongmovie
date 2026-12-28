@@ -61,7 +61,8 @@ signals:
 
 private:
     bool isCorrectWord(const QString &word, bool isHangul) const;
-    bool isCharacterNameOrParticle(const QString &word) const;
+    bool isKnownStemWithKoreanSuffix(const QString &word) const;
+    bool matchesKoreanStemSuffix(const QString &stem, const QString &suffix) const;
     void loadUserDictionary();
     void saveUserWord(const QString &word);
     void finishAsyncLoad(std::unique_ptr<Hunspell> ko, std::unique_ptr<Hunspell> en);

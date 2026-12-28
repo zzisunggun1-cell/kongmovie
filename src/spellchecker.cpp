@@ -77,23 +77,38 @@ const QSet<QString> &screenplayBuiltins() {
 
 const QStringList &koreanParticles() {
     static const QStringList particles{
-        QStringLiteral("으로부터"), QStringLiteral("에게서"), QStringLiteral("한테서"),
-        QStringLiteral("에서는"),   QStringLiteral("에서도"), QStringLiteral("에서는"),
-        QStringLiteral("에게는"),   QStringLiteral("에게도"), QStringLiteral("한테는"),
-        QStringLiteral("한테도"),   QStringLiteral("으로는"), QStringLiteral("으로도"),
-        QStringLiteral("이라도"),   QStringLiteral("까지는"), QStringLiteral("부터는"),
-        QStringLiteral("처럼은"),   QStringLiteral("보다는"), QStringLiteral("이라는"),
-        QStringLiteral("이라고"),   QStringLiteral("이랑"),   QStringLiteral("하고"),
-        QStringLiteral("에게"),     QStringLiteral("한테"),   QStringLiteral("에서"),
-        QStringLiteral("으로"),     QStringLiteral("까지"),   QStringLiteral("부터"),
-        QStringLiteral("처럼"),     QStringLiteral("보다"),   QStringLiteral("라고"),
-        QStringLiteral("라는"),     QStringLiteral("이"),     QStringLiteral("가"),
-        QStringLiteral("은"),       QStringLiteral("는"),     QStringLiteral("을"),
-        QStringLiteral("를"),       QStringLiteral("의"),     QStringLiteral("에"),
-        QStringLiteral("께"),       QStringLiteral("와"),     QStringLiteral("과"),
-        QStringLiteral("랑"),       QStringLiteral("도"),     QStringLiteral("만"),
-        QStringLiteral("로"),       QStringLiteral("야"),     QStringLiteral("아"),
-        QStringLiteral("씨"),       QStringLiteral("님"),
+        QStringLiteral("이었습니다"), QStringLiteral("이었어요"), QStringLiteral("이잖아요"),
+        QStringLiteral("이거든요"),   QStringLiteral("으로부터"), QStringLiteral("에게서"),
+        QStringLiteral("한테서"),     QStringLiteral("에서는"),   QStringLiteral("에서도"),
+        QStringLiteral("에게는"),     QStringLiteral("에게도"),   QStringLiteral("한테는"),
+        QStringLiteral("한테도"),     QStringLiteral("으로는"),   QStringLiteral("으로도"),
+        QStringLiteral("이라도"),     QStringLiteral("까지는"),   QStringLiteral("부터는"),
+        QStringLiteral("처럼은"),     QStringLiteral("보다는"),   QStringLiteral("이라는"),
+        QStringLiteral("이라고"),     QStringLiteral("입니다"),   QStringLiteral("이에요"),
+        QStringLiteral("이잖아"),     QStringLiteral("이거든"),   QStringLiteral("이구나"),
+        QStringLiteral("이라면"),     QStringLiteral("이었어"),   QStringLiteral("이었다"),
+        QStringLiteral("이었던"),     QStringLiteral("이었지"),   QStringLiteral("이었죠"),
+        QStringLiteral("일까요"),     QStringLiteral("인가요"),   QStringLiteral("였어요"),
+        QStringLiteral("잖아요"),     QStringLiteral("거든요"),   QStringLiteral("이랑"),
+        QStringLiteral("하고"),       QStringLiteral("에게"),     QStringLiteral("한테"),
+        QStringLiteral("에서"),       QStringLiteral("으로"),     QStringLiteral("까지"),
+        QStringLiteral("부터"),       QStringLiteral("처럼"),     QStringLiteral("보다"),
+        QStringLiteral("라고"),       QStringLiteral("라는"),     QStringLiteral("예요"),
+        QStringLiteral("이야"),       QStringLiteral("이다"),     QStringLiteral("이죠"),
+        QStringLiteral("이지"),       QStringLiteral("이네"),     QStringLiteral("인가"),
+        QStringLiteral("인지"),       QStringLiteral("인데"),     QStringLiteral("이면"),
+        QStringLiteral("일까"),       QStringLiteral("라면"),     QStringLiteral("구나"),
+        QStringLiteral("잖아"),       QStringLiteral("거든"),     QStringLiteral("였어"),
+        QStringLiteral("였다"),       QStringLiteral("였던"),     QStringLiteral("였지"),
+        QStringLiteral("였죠"),       QStringLiteral("이"),       QStringLiteral("가"),
+        QStringLiteral("은"),         QStringLiteral("는"),       QStringLiteral("을"),
+        QStringLiteral("를"),         QStringLiteral("의"),       QStringLiteral("에"),
+        QStringLiteral("께"),         QStringLiteral("와"),       QStringLiteral("과"),
+        QStringLiteral("랑"),         QStringLiteral("도"),       QStringLiteral("만"),
+        QStringLiteral("로"),         QStringLiteral("야"),       QStringLiteral("아"),
+        QStringLiteral("다"),         QStringLiteral("죠"),       QStringLiteral("지"),
+        QStringLiteral("네"),         QStringLiteral("면"),       QStringLiteral("씨"),
+        QStringLiteral("님"),
     };
     return particles;
 }
@@ -104,6 +119,15 @@ bool containsHangul(const QString &word) {
             return true;
     }
     return false;
+}
+
+bool endsWithHangulBatchim(const QString &word) {
+    if (word.isEmpty())
+        return false;
+    const ushort code = word.back().unicode();
+    if (code < 0xAC00 || code > 0xD7A3)
+        return false;
+    return ((code - 0xAC00) % 28) != 0;
 }
 
 } // namespace
@@ -230,22 +254,67 @@ bool SpellChecker::isCheckableBlockType(Screenplay::BlockType type) {
         || type == Screenplay::BlockType::SceneHeading;
 }
 
-bool SpellChecker::isCharacterNameOrParticle(const QString &word) const {
-    if (m_characterNames.isEmpty())
-        return false;
-    const QString lower = word.toLower();
-    if (m_characterNames.contains(lower))
+bool SpellChecker::matchesKoreanStemSuffix(const QString &stem, const QString &suffix) const {
+    if (suffix.isEmpty())
         return true;
 
-    // Recognize character names with common Korean particles attached (e.g. "경은이", "경은의").
-    for (const QString &particle : koreanParticles()) {
-        if (lower.size() > particle.size() && lower.endsWith(particle)) {
-            const QString stem = lower.left(lower.size() - particle.size());
-            if (m_characterNames.contains(stem))
+    // Direct match against common Korean particles, copulas, and honorifics
+    // (also works with minimal test dictionaries).
+    if (koreanParticles().contains(suffix))
+        return true;
+
+    // Honorific/vocative + particle/copula (e.g. "경은씨입니다", "경은님의", "경은이가", "경은이한테").
+    const bool hasBatchim = endsWithHangulBatchim(stem);
+    if (suffix.startsWith(QStringLiteral("씨")) || suffix.startsWith(QStringLiteral("님"))) {
+        const QString rest = suffix.mid(1);
+        if (rest.isEmpty() || matchesKoreanStemSuffix(suffix.left(1), rest))
+            return true;
+    }
+    if (hasBatchim && suffix.size() > 1 && suffix.startsWith(QStringLiteral("이"))) {
+        const QString rest = suffix.mid(1);
+        if (koreanParticles().contains(rest))
+            return true;
+    }
+
+    // Morphological validation via Hunspell: substitute the unknown Hangul noun
+    // stem with a standard Korean noun matching final-consonant (받침) parity
+    // ("사람" for 받침 O, "친구" for 받침 X), so all valid Korean particles and
+    // copula inflections ("입니다", "이잖아요", "이었습니다", ...) are accepted
+    // while genuine suffix typos ("임니다") are still caught.
+    if (m_ko && containsHangul(stem)) {
+        const QString proxy = hasBatchim ? QStringLiteral("사람") : QStringLiteral("친구");
+        if (isCorrectWord(proxy + suffix, true))
+            return true;
+        if (hasBatchim && suffix.size() > 1 && suffix.startsWith(QStringLiteral("이"))) {
+            if (isCorrectWord(QStringLiteral("친구") + suffix.mid(1), true))
                 return true;
         }
     }
+
     return false;
+}
+
+bool SpellChecker::isKnownStemWithKoreanSuffix(const QString &word) const {
+    if (m_characterNames.isEmpty() && m_userWords.isEmpty())
+        return false;
+    const QString lower = word.toLower();
+    if (m_characterNames.contains(lower) || m_userWords.contains(lower))
+        return true;
+
+    if (!containsHangul(lower))
+        return false;
+
+    auto checkSet = [&](const QSet<QString> &stems) {
+        for (const QString &stem : stems) {
+            if (stem.size() >= 2 && lower.size() > stem.size() && lower.startsWith(stem)) {
+                if (matchesKoreanStemSuffix(stem, lower.mid(stem.size())))
+                    return true;
+            }
+        }
+        return false;
+    };
+
+    return checkSet(m_characterNames) || checkSet(m_userWords);
 }
 
 bool SpellChecker::isCorrectWord(const QString &word, bool isHangul) const {
@@ -323,7 +392,7 @@ QVector<SpellChecker::Misspelling> SpellChecker::findMisspellings(const QString 
         const QString lower = word.toLower();
         if (m_userWords.contains(lower) || m_ignoredWords.contains(lower))
             continue;
-        if (isCharacterNameOrParticle(word))
+        if (isKnownStemWithKoreanSuffix(word))
             continue;
         if (!isHangul && (screenplayBuiltins().contains(lower) || isAllUpperAcronym(word)))
             continue;
@@ -351,8 +420,39 @@ QStringList SpellChecker::suggestionsFor(const QString &word, int maxCount) cons
         return out;
 
     const QString normalized = word.normalized(QString::NormalizationForm_C);
-    const std::vector<std::string> raw = dict->suggest(normalized.toUtf8().toStdString());
     QSet<QString> seen;
+
+    // If a Hangul word starts with a known character/user stem and has a misspelled
+    // Korean suffix (e.g. "경은임니다"), suggest corrections via stem proxy ("경은입니다").
+    if (isHangul && m_ko) {
+        const QString lower = normalized.toLower();
+        auto tryStemSuggestions = [&](const QSet<QString> &stems) {
+            for (const QString &stem : stems) {
+                if (stem.size() >= 2 && lower.size() > stem.size() && lower.startsWith(stem)) {
+                    const QString proxy = endsWithHangulBatchim(stem) ? QStringLiteral("사람") : QStringLiteral("친구");
+                    const QString suffix = normalized.mid(stem.size());
+                    const std::vector<std::string> proxyRaw = m_ko->suggest((proxy + suffix).toUtf8().toStdString());
+                    for (const std::string &s : proxyRaw) {
+                        const QString cand = QString::fromUtf8(s.c_str()).normalized(QString::NormalizationForm_C).trimmed();
+                        if (!cand.startsWith(proxy))
+                            continue;
+                        const QString rebuilt = normalized.left(stem.size()) + cand.mid(proxy.size());
+                        if (rebuilt.isEmpty() || rebuilt == word || seen.contains(rebuilt))
+                            continue;
+                        seen.insert(rebuilt);
+                        out.push_back(rebuilt);
+                        if (out.size() >= maxCount)
+                            return;
+                    }
+                }
+            }
+        };
+        tryStemSuggestions(m_characterNames);
+        if (out.size() < maxCount)
+            tryStemSuggestions(m_userWords);
+    }
+
+    const std::vector<std::string> raw = dict->suggest(normalized.toUtf8().toStdString());
     for (const std::string &s : raw) {
         const QString cand = QString::fromUtf8(s.c_str()).normalized(QString::NormalizationForm_C).trimmed();
         if (cand.isEmpty() || cand == word || seen.contains(cand))
