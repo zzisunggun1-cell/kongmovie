@@ -67,7 +67,7 @@ protected:
 
 private slots:
     void onTick();
-    void onTouchpadReleaseFallback();
+    void onTouchpadReleaseTimer();
     void attachToWindow(QQuickWindow *window);
 
 private:
@@ -82,7 +82,7 @@ private:
     bool handleWheel(QWheelEvent *ev);
     void handleTouchpadDelta(double screenDy, bool trackVelocity);
     void beginTouchpadRelease();
-    double computeRecentVelocity() const;
+    double computeReleaseVelocity() const;
     bool scrollBounds(double &minY, double &maxY) const;
     void applyElasticTouchpadDelta(double screenDy);
     bool applyBoundedWheelDelta(double screenDy);
@@ -96,8 +96,9 @@ private:
     QPointer<QQuickWindow> m_window;
     bool m_enabled = true;
     qreal m_contentScale = 1.0;
-    qreal m_touchpadGain = 2.6;
+    qreal m_touchpadGain = 2.8;
     qreal m_wheelStep = 145.0;
+    bool m_debug = false;
 
     QTimer m_timer;
     QTimer m_releaseTimer;
@@ -105,8 +106,8 @@ private:
     QElapsedTimer m_frameTimer;
 
     QVector<VelocitySample> m_samples;
-    bool m_sawScrollPhase = false;
     bool m_receivedNativeMomentum = false;
+    bool m_releasedForGesture = false;
     bool m_coasting = false;
     bool m_springing = false;
     double m_velocityScreenPx = 0.0;   // Screen px/s (+ = content moves down / toward top)

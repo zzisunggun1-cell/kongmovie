@@ -322,12 +322,29 @@ private slots:
         sendWheel(editorCenter, QPoint(0, 0), QPoint(0, 240), Qt::NoScrollPhase);
         QTRY_VERIFY_WITH_TIMEOUT(blockList->property("contentY").toDouble() < afterCoastY - 120.0, 600);
 
-        // Scroll back to top edge and verify mouse wheel NEVER overscrolls.
+        // Scroll back to top edge and verify mouse wheel NEVER overscrolls
+        // (even on Wayland where physical mouse wheels carry non-zero pixelDelta alongside 120 angleDelta).
         blockList->setProperty("contentY", blockList->property("originY"));
-        sendWheel(editorCenter, QPoint(0, 0), QPoint(0, 360), Qt::NoScrollPhase);
+        sendWheel(editorCenter, QPoint(0, 15), QPoint(0, 120), Qt::NoScrollPhase);
+        sendWheel(editorCenter, QPoint(0, 15), QPoint(0, 120), Qt::NoScrollPhase);
         QTest::qWait(80);
         QVERIFY(blockList->property("contentY").toDouble() >= blockList->property("originY").toDouble() - 0.5);
         QCOMPARE(editorScroller->property("overscroll").toDouble(), 0.0);
+
+        // Touchpad ScrollBegin + ScrollUpdate WITHOUT ScrollEnd still triggers kinetic coasting
+        // via the release detector timer (covers compositors/drivers that omit axis_stop).
+        const double preNoEndY = blockList->property("contentY").toDouble();
+        sendWheel(editorCenter, QPoint(0, 0), QPoint(0, 0), Qt::ScrollBegin);
+        for (int i = 0; i < 4; ++i) {
+            sendWheel(editorCenter, QPoint(0, -35), QPoint(0, -35), Qt::ScrollUpdate);
+            QTest::qWait(10);
+        }
+        const double afterSwipeNoEndY = blockList->property("contentY").toDouble();
+        QVERIFY(afterSwipeNoEndY > preNoEndY + 250.0);
+        // Do NOT send ScrollEnd — wait for the release timer + kinetic glide to kick in.
+        QTRY_VERIFY_WITH_TIMEOUT(blockList->property("contentY").toDouble() > afterSwipeNoEndY + 120.0, 700);
+        blockList->setProperty("contentY", blockList->property("originY"));
+        QMetaObject::invokeMethod(editorScroller, "stop");
 
         // Touchpad pulling past the top edge stretches contentItem elastically and springs back on release.
         auto *contentItem = blockList->property("contentItem").value<QQuickItem *>();

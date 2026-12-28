@@ -29,6 +29,7 @@ Item {
     property color popupBg: theme.background
     property color gapBg: theme.background
     property bool isActive: backend.activeBlock === index
+    property bool autoFocusPending: false
     property int suggestionIndex: 0
     property bool suggestionPicked: false
     property bool suggestionsDismissed: false
@@ -91,6 +92,7 @@ Item {
     signal moveFocusUp(int fromIndex)
     signal moveFocusDown(int fromIndex)
     signal ensureVisible(Item editorItem, real localY, real localHeight, bool preferPageTop, Item rowItem)
+    signal autoFocusClaimed(int focusRequestId)
 
     function focusEditor(cursorPos) {
         editor.forceActiveFocus()
@@ -303,7 +305,9 @@ Item {
                     row.syncingText = true
                     text = row.text
                     row.syncingText = false
-                    if (row.isActive && backend.focusRequestBlock === row.index) {
+                    if (row.isActive && row.autoFocusPending && backend.focusRequestBlock === row.index) {
+                        const reqId = backend.focusRequestId
+                        row.autoFocusClaimed(reqId)
                         Qt.callLater(() => {
                             editor.forceActiveFocus()
                             const pos = backend.focusRequestCursor

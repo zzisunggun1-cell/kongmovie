@@ -577,6 +577,7 @@ ApplicationWindow {
                                         boundsBehavior: Flickable.StopAtBounds
 
                                         property bool userScrolling: false
+                                        property int handledFocusId: -1
 
                                         ScrollBar.vertical: ScrollBar {
                                             policy: ScrollBar.AsNeeded
@@ -635,12 +636,15 @@ ApplicationWindow {
                                                 if (win.mode !== 0)
                                                     return
                                                 blockList.userScrolling = false
+                                                const reqId = backend.focusRequestId
                                                 const targetIdx = backend.focusRequestBlock
                                                 blockList.positionViewAtIndex(targetIdx, ListView.Contain)
                                                 Qt.callLater(() => {
                                                     const rowItem = blockList.itemAtIndex(targetIdx)
-                                                    if (rowItem && typeof rowItem.focusEditor === "function")
+                                                    if (rowItem && typeof rowItem.focusEditor === "function") {
+                                                        blockList.handledFocusId = reqId
                                                         rowItem.focusEditor(backend.focusRequestCursor)
+                                                    }
                                                 })
                                             }
                                         }
@@ -695,6 +699,12 @@ ApplicationWindow {
                                             subtleBorder: win.dividerColor
                                             popupBg: theme.background
                                             gapBg: theme.background
+                                            autoFocusPending: !blockList.userScrolling
+                                                              && !editorScroller.active
+                                                              && backend.focusRequestId > blockList.handledFocusId
+                                            onAutoFocusClaimed: (reqId) => {
+                                                blockList.handledFocusId = reqId
+                                            }
                                             onEnsureVisible: (editorItem, localY, localHeight, preferPageTop, rowItem) => {
                                                 blockList.ensureCursorVisible(editorItem, localY, localHeight, preferPageTop, rowItem)
                                             }
