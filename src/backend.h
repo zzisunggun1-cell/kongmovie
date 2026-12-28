@@ -60,6 +60,8 @@ class Backend : public QObject {
     Q_PROPERTY(int activeSceneIndex READ activeSceneIndex NOTIFY activeBlockChanged)
     Q_PROPERTY(int format READ format WRITE setFormat NOTIFY formatChanged)
     Q_PROPERTY(int fontSize READ fontSize WRITE setFontSize NOTIFY fontSizeChanged)
+    Q_PROPERTY(int pageNumberPosition READ pageNumberPosition WRITE setPageNumberPosition NOTIFY pageNumberOptionsChanged)
+    Q_PROPERTY(bool pageNumberFromFirst READ pageNumberFromFirst WRITE setPageNumberFromFirst NOTIFY pageNumberOptionsChanged)
     Q_PROPERTY(QString fontFamily READ fontFamily NOTIFY formatChanged)
     Q_PROPERTY(QVariantMap pageMetrics READ pageMetrics NOTIFY layoutMetricsChanged)
     Q_PROPERTY(QVariantList blockBoxes READ blockBoxes NOTIFY layoutMetricsChanged)
@@ -111,6 +113,11 @@ public:
     void setFormat(int format);
     int fontSize() const;
     void setFontSize(int pt);
+    int pageNumberPosition() const { return m_pageNumberPosition; }
+    void setPageNumberPosition(int pos);
+    bool pageNumberFromFirst() const { return m_pageNumberFromFirst; }
+    void setPageNumberFromFirst(bool fromFirst);
+    ScreenplayPrinter::PageNumberOptions pageNumberOptions() const;
     QString fontFamily() const;
     QVariantMap pageMetrics() const;
     QVariantList blockBoxes() const;
@@ -188,6 +195,7 @@ signals:
     void activeBlockChanged();
     void formatChanged();
     void fontSizeChanged();
+    void pageNumberOptionsChanged();
     void layoutMetricsChanged();
     void dirtyChanged();
     void fileChanged();
@@ -233,6 +241,8 @@ private:
     int m_activeBlock = 0;
     int m_fontSizeHollywood = 12;
     int m_fontSizeKorean = 10;
+    int m_pageNumberPosition = 1; // 0 = Top, 1 = Bottom
+    bool m_pageNumberFromFirst = true;
 
     QVector<Screenplay::Document> m_undoStack;
     QVector<Screenplay::Document> m_redoStack;

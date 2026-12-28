@@ -35,10 +35,21 @@ struct PageLayout {
     QVector<PlacedItem> items;
 };
 
+enum class PageNumberPosition {
+    Top = 0,    // Top-right ("1.", "2.")
+    Bottom = 1, // Bottom-center ("-1-", "-2-")
+};
+
+struct PageNumberOptions {
+    PageNumberPosition position = PageNumberPosition::Bottom;
+    bool startFromFirstPage = true;
+};
+
 struct PaginatedScript {
     Screenplay::FormatStyle format = Screenplay::FormatStyle::Hollywood;
-    QSizeF pageSizePt{612.0, 792.0}; // Letter or A4 in points (1/72 inch)
+    QSizeF pageSizePt{595.28, 841.89}; // A4 in points (1/72 inch)
     double baseFontPt = 10.0;
+    PageNumberOptions pageNumberOptions;
     Screenplay::TitlePage titlePage;
     QVector<PageLayout> pages;
     QHash<int, int> blockToPage; // Maps block index -> content page number (1-based)
@@ -83,7 +94,8 @@ QStringList wrappedLines(const QString &text, const QFont &font, double maxWidth
 // Shared layout engine: computes exact page breaks and positions used by both
 // the on-screen Print Preview item and PDF export.
 PaginatedScript paginate(const Screenplay::Document &doc, double baseFontPt = 0.0,
-                         double hollywoodRefFontPt = 0.0);
+                         double hollywoodRefFontPt = 0.0,
+                         PageNumberOptions pageNumOpts = {});
 
 // Shared vector painter: draws one page onto `painter` within target rectangle
 // (in points, scaled uniformly to fit target).
@@ -92,7 +104,7 @@ void paintPage(QPainter *painter, const PaginatedScript &script, int pageIndex,
 
 // Exports the script to a PDF file atomically using QSaveFile + QPdfWriter.
 bool exportPdf(const Screenplay::Document &doc, const QString &path, QString *errorOut = nullptr,
-               double baseFontPt = 0.0);
+               double baseFontPt = 0.0, PageNumberOptions pageNumOpts = {});
 
 } // namespace ScreenplayPrinter
 

@@ -190,10 +190,9 @@ Item {
             }
         }
 
-        // Standard top-right page number for pages 2+ in Hollywood mode
-        // (Korean page numbers sit at the bottom center of each page).
+        // Top-right page number indicator in the editor when top placement is selected.
         Label {
-            visible: !row.koreanMode
+            visible: backend.pageNumberPosition === 0
             anchors.top: gapStrip.bottom
             anchors.topMargin: 8 * row.unitScale
             anchors.right: parent.right

@@ -1209,6 +1209,28 @@ private slots:
         QTest::keyClick(window, Qt::Key_Escape);
         QTRY_VERIFY(!help->property("visible").toBool());
 
+        // Open Page Number settings popover, toggle Top/Bottom & start-from-first-page, then dismiss.
+        auto *pageNumBtn = item(window->contentItem(), "pageNumberBtn");
+        auto *pageNumPopup = window->findChild<QObject *>("pageNumberPopup");
+        QVERIFY(pageNumBtn && pageNumPopup);
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
+                          pageNumBtn->mapToScene(QPointF(pageNumBtn->width() / 2, pageNumBtn->height() / 2)).toPoint());
+        QTRY_VERIFY(pageNumPopup->property("opened").toBool());
+        backend.setPageNumberPosition(1);
+        QCOMPARE(backend.pageNumberPosition(), 1);
+        QCOMPARE(backend.paginated().pageNumberOptions.position, ScreenplayPrinter::PageNumberPosition::Bottom);
+        backend.setPageNumberPosition(0);
+        QCOMPARE(backend.pageNumberPosition(), 0);
+        QCOMPARE(backend.paginated().pageNumberOptions.position, ScreenplayPrinter::PageNumberPosition::Top);
+        backend.setPageNumberFromFirst(true);
+        QCOMPARE(backend.pageNumberFromFirst(), true);
+        QCOMPARE(backend.paginated().pageNumberOptions.startFromFirstPage, true);
+        backend.setPageNumberFromFirst(false);
+        QCOMPARE(backend.pageNumberFromFirst(), false);
+        QCOMPARE(backend.paginated().pageNumberOptions.startFromFirstPage, false);
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!pageNumPopup->property("visible").toBool());
+
         // Open Title Page dialog with Ctrl+T and dismiss with Escape.
         auto *titleDialog = window->findChild<QObject *>("titleDialog");
         QVERIFY(titleDialog);

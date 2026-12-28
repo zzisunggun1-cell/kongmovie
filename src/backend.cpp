@@ -191,6 +191,10 @@ Backend::Backend(FilePicker *picker, Screenplay::FormatStyle defaultFormat, QObj
         settings.value("fontSizeHollywood", kDefaultHollywoodFontPt).toInt(), kMinFontPt, kMaxFontPt);
     m_fontSizeKorean = std::clamp(
         settings.value("fontSizeKorean", kDefaultKoreanFontPt).toInt(), kMinFontPt, kMaxFontPt);
+    const int defaultPos = (defaultFormat == Screenplay::FormatStyle::Korean) ? 1 : 0;
+    const bool defaultFromFirst = (defaultFormat == Screenplay::FormatStyle::Korean);
+    m_pageNumberPosition = std::clamp(settings.value("pageNumberPosition", defaultPos).toInt(), 0, 1);
+    m_pageNumberFromFirst = settings.value("pageNumberFromFirst", defaultFromFirst).toBool();
 
     m_statusClearTimer.setSingleShot(true);
     m_statusClearTimer.setInterval(4500);
@@ -276,6 +280,41 @@ void Backend::setFontSize(int pt) {
     emit fontSizeChanged();
     emit layoutMetricsChanged();
     rebuildDerivedState();
+}
+
+void Backend::setPageNumberPosition(int pos) {
+    const int clamped = std::clamp(pos, 0, 1);
+    if (m_pageNumberPosition == clamped)
+        return;
+    m_pageNumberPosition = clamped;
+    if (qEnvironmentVariableIsEmpty("OMARCHY_LOOK_SCREENSHOT")) {
+        QSettings settings("kongmovie", "kongmovie");
+        settings.setValue("pageNumberPosition", m_pageNumberPosition);
+        settings.sync();
+    }
+    emit pageNumberOptionsChanged();
+    rebuildDerivedState();
+}
+
+void Backend::setPageNumberFromFirst(bool fromFirst) {
+    if (m_pageNumberFromFirst == fromFirst)
+        return;
+    m_pageNumberFromFirst = fromFirst;
+    if (qEnvironmentVariableIsEmpty("OMARCHY_LOOK_SCREENSHOT")) {
+        QSettings settings("kongmovie", "kongmovie");
+        settings.setValue("pageNumberFromFirst", m_pageNumberFromFirst);
+        settings.sync();
+    }
+    emit pageNumberOptionsChanged();
+    rebuildDerivedState();
+}
+
+ScreenplayPrinter::PageNumberOptions Backend::pageNumberOptions() const {
+    return {
+        m_pageNumberPosition == 1 ? ScreenplayPrinter::PageNumberPosition::Bottom
+                                  : ScreenplayPrinter::PageNumberPosition::Top,
+        m_pageNumberFromFirst,
+    };
 }
 
 QString Backend::fontFamily() const {
@@ -477,7 +516,7 @@ bool Backend::exportPdfToFile(const QString &path) {
         return false;
     syncDocumentFromModel();
     QString err;
-    if (!ScreenplayPrinter::exportPdf(m_doc, path, &err, fontSize())) {
+    if (!ScreenplayPrinter::exportPdf(m_doc, path, &err, fontSize(), pageNumberOptions())) {
         setStatus(StatusKind::ExportFailed, err, true);
         return false;
     }
@@ -845,7 +884,7 @@ void Backend::syncDocumentFromModel() {
 
 void Backend::rebuildDerivedState() {
     syncDocumentFromModel();
-    m_paginated = ScreenplayPrinter::paginate(m_doc, fontSize(), m_fontSizeHollywood);
+    m_paginated = ScreenplayPrinter::paginate(m_doc, fontSize(), m_fontSizeHollywood, pageNumberOptions());
 
     // Push per-block page numbers and page-break flags to the editor model so
     // page dividers stay live and match Print Preview / PDF export 1:1.

@@ -455,9 +455,10 @@ QStringList wrappedLines(const QString &text, const QFont &font, double maxWidth
 }
 
 PaginatedScript paginate(const Screenplay::Document &doc, double baseFontPt,
-                         double hollywoodRefFontPt) {
+                         double hollywoodRefFontPt, PageNumberOptions pageNumOpts) {
     PaginatedScript out;
     out.format = doc.format;
+    out.pageNumberOptions = pageNumOpts;
     const double resolvedBase = baseFontPt > 0.0 ? baseFontPt : defaultFontPtFor(doc.format);
     out.baseFontPt = std::clamp(resolvedBase, 7.0, 18.0);
     const double bodyPt = out.baseFontPt;
@@ -744,17 +745,22 @@ void paintPage(QPainter *painter, const PaginatedScript &script, int pageIndex,
         return;
     }
 
-    // Page numbers: Korean uses bottom-center "-1-" on every content page;
-    // Hollywood uses standard top-right "2." on pages 2+.
-    if (script.format == Screenplay::FormatStyle::Korean) {
+    // Page numbers follow the user's chosen position (top-right "1." or
+    // bottom-center "-1-") and whether to start numbering from page 1 or page 2.
+    const bool showPageNum = script.pageNumberOptions.startFromFirstPage
+                               ? (page.pageNumber >= 1)
+                               : (page.pageNumber >= 2);
+    if (showPageNum) {
         QFont numFont = resolveFont(script.format, bodyPt);
-        drawWrappedText(painter, QString("-%1-").arg(page.pageNumber), numFont,
-                        QRectF(m.leftPt, m.pagePt.height() - m.bottomPt * 0.58, m.bodyWidthPt(), 20.0),
-                        1.0, muted, Qt::AlignHCenter);
-    } else if (page.pageNumber >= 2) {
-        QFont numFont = resolveFont(script.format, bodyPt);
-        drawWrappedText(painter, QString("%1.").arg(page.pageNumber), numFont,
-                        QRectF(m.leftPt, 34.0, m.bodyWidthPt(), 20.0), 1.0, muted, Qt::AlignRight);
+        if (script.pageNumberOptions.position == PageNumberPosition::Bottom) {
+            drawWrappedText(painter, QString("-%1-").arg(page.pageNumber), numFont,
+                            QRectF(m.leftPt, m.pagePt.height() - m.bottomPt * 0.58, m.bodyWidthPt(), 20.0),
+                            1.0, muted, Qt::AlignHCenter);
+        } else {
+            drawWrappedText(painter, QString("%1.").arg(page.pageNumber), numFont,
+                            QRectF(m.leftPt, 34.0, m.bodyWidthPt(), 20.0),
+                            1.0, muted, Qt::AlignRight);
+        }
     }
 
     for (const PlacedItem &item : page.items) {
@@ -811,7 +817,7 @@ void paintPage(QPainter *painter, const PaginatedScript &script, int pageIndex,
 }
 
 bool exportPdf(const Screenplay::Document &doc, const QString &path, QString *errorOut,
-               double baseFontPt) {
+               double baseFontPt, PageNumberOptions pageNumOpts) {
     QSaveFile file(path);
     file.setDirectWriteFallback(false);
     if (!file.open(QIODevice::WriteOnly)) {
@@ -820,7 +826,7 @@ bool exportPdf(const Screenplay::Document &doc, const QString &path, QString *er
         return false;
     }
 
-    const PaginatedScript script = paginate(doc, baseFontPt);
+    const PaginatedScript script = paginate(doc, baseFontPt, 0.0, pageNumOpts);
     QPdfWriter writer(&file);
     writer.setCreator("KongMovie");
     writer.setTitle(doc.titlePage.title.isEmpty() ? QStringLiteral("Screenplay") : doc.titlePage.title);

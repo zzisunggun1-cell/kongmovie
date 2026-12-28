@@ -30,7 +30,7 @@ ApplicationWindow {
     property int previewPage: 0
     property string pendingAction: ""
 
-    readonly property bool modalOpen: helpPopup.opened || titleDialog.opened || unsavedDialog.opened
+    readonly property bool modalOpen: helpPopup.opened || titleDialog.opened || unsavedDialog.opened || pageNumberPopup.opened
 
     function goToPreviewPage(pageIdx, instant) {
         const count = Math.max(1, backend.previewPageCount)
@@ -359,6 +359,130 @@ ApplicationWindow {
                         ToolTip.visible: hovered
                         ToolTip.delay: 400
                         ToolTip.text: qsTr("Edit title page (Ctrl+T)")
+                    }
+                    ToolButton {
+                        id: pageNumberBtn
+                        objectName: "pageNumberBtn"
+                        focusPolicy: Qt.NoFocus
+                        text: qsTr("Page No.")
+                        font.pixelSize: 12
+                        onClicked: pageNumberPopup.opened ? pageNumberPopup.close() : pageNumberPopup.open()
+                        ToolTip.visible: hovered
+                        ToolTip.delay: 400
+                        ToolTip.text: qsTr("Page number settings")
+
+                        Popup {
+                            id: pageNumberPopup
+                            objectName: "pageNumberPopup"
+                            y: parent.height + 6
+                            x: win.rightToLeft ? 0 : Math.min(0, parent.width - implicitWidth)
+                            padding: 14
+                            focus: true
+                            closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+                            background: Rectangle {
+                                color: theme.background
+                                border.color: win.dividerColor
+                                radius: theme.radius
+                            }
+
+                            ColumnLayout {
+                                spacing: 10
+                                LayoutMirroring.enabled: win.rightToLeft
+                                LayoutMirroring.childrenInherit: true
+
+                                Label {
+                                    text: qsTr("Page numbers")
+                                    font.pixelSize: 13
+                                    font.bold: true
+                                }
+
+                                RowLayout {
+                                    spacing: 10
+
+                                    Label {
+                                        text: qsTr("Position")
+                                        font.pixelSize: 12
+                                        color: win.mutedColor
+                                    }
+
+                                    Rectangle {
+                                        Layout.preferredHeight: 28
+                                        Layout.preferredWidth: posRow.implicitWidth + 6
+                                        radius: Math.min(4, theme.radius)
+                                        color: win.chromeColor
+                                        border.color: win.dividerColor
+
+                                        RowLayout {
+                                            id: posRow
+                                            anchors.fill: parent
+                                            anchors.margins: 3
+                                            spacing: 2
+
+                                            Rectangle {
+                                                objectName: "pageNumTopBtn"
+                                                Layout.fillHeight: true
+                                                Layout.preferredWidth: topPosLabel.implicitWidth + 18
+                                                radius: Math.min(3, theme.radius)
+                                                color: backend.pageNumberPosition === 0
+                                                       ? theme.accent
+                                                       : (topPosMouse.containsMouse ? Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.08) : "transparent")
+
+                                                Label {
+                                                    id: topPosLabel
+                                                    anchors.centerIn: parent
+                                                    text: qsTr("Top")
+                                                    font.pixelSize: 11
+                                                    font.bold: backend.pageNumberPosition === 0
+                                                    color: backend.pageNumberPosition === 0 ? theme.accentForeground : theme.foreground
+                                                }
+                                                MouseArea {
+                                                    id: topPosMouse
+                                                    anchors.fill: parent
+                                                    hoverEnabled: true
+                                                    cursorShape: Qt.PointingHandCursor
+                                                    onClicked: backend.pageNumberPosition = 0
+                                                }
+                                            }
+
+                                            Rectangle {
+                                                objectName: "pageNumBottomBtn"
+                                                Layout.fillHeight: true
+                                                Layout.preferredWidth: bottomPosLabel.implicitWidth + 18
+                                                radius: Math.min(3, theme.radius)
+                                                color: backend.pageNumberPosition === 1
+                                                       ? theme.accent
+                                                       : (bottomPosMouse.containsMouse ? Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.08) : "transparent")
+
+                                                Label {
+                                                    id: bottomPosLabel
+                                                    anchors.centerIn: parent
+                                                    text: qsTr("Bottom")
+                                                    font.pixelSize: 11
+                                                    font.bold: backend.pageNumberPosition === 1
+                                                    color: backend.pageNumberPosition === 1 ? theme.accentForeground : theme.foreground
+                                                }
+                                                MouseArea {
+                                                    id: bottomPosMouse
+                                                    anchors.fill: parent
+                                                    hoverEnabled: true
+                                                    cursorShape: Qt.PointingHandCursor
+                                                    onClicked: backend.pageNumberPosition = 1
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                CheckBox {
+                                    objectName: "pageNumFirstCheck"
+                                    text: qsTr("Number from first page")
+                                    font.pixelSize: 12
+                                    padding: 0
+                                    checked: backend.pageNumberFromFirst
+                                    onToggled: backend.pageNumberFromFirst = checked
+                                }
+                            }
+                        }
                     }
                     ToolButton {
                         focusPolicy: Qt.NoFocus
