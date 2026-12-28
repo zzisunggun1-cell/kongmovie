@@ -257,10 +257,131 @@ int NoteModel::indexOf(const QString &id) const {
 }
 
 QString NoteModel::addNote(double x, double y) {
+    static const QStringList kPalette{
+        QStringLiteral("#FFF3A8"),
+        QStringLiteral("#FFD1DC"),
+        QStringLiteral("#CBE8FF"),
+        QStringLiteral("#CCF3D8"),
+        QStringLiteral("#E6D6FF"),
+    };
+    constexpr double kDefaultW = 200.0;
+    constexpr double kDefaultH = 156.0;
+    constexpr double kGap = 16.0;
+    constexpr double kMargin = 16.0;
+
+    auto findOverlap = [&](double cx, double cy) -> int {
+        for (int i = 0; i < m_notes.size(); ++i) {
+            const NoteCard &n = m_notes[i];
+            const bool overlapX = cx < (n.x + n.width + kGap - 1.0) && (cx + kDefaultW + kGap - 1.0) > n.x;
+            const bool overlapY = cy < (n.y + n.height + kGap - 1.0) && (cy + kDefaultH + kGap - 1.0) > n.y;
+            if (overlapX && overlapY)
+                return i;
+        }
+        return -1;
+    };
+
     NoteCard card;
     card.id = QStringLiteral("note_%1_%2").arg(QDateTime::currentMSecsSinceEpoch()).arg(m_nextId++);
-    card.x = std::max(8.0, x);
-    card.y = std::max(8.0, y);
+    card.width = kDefaultW;
+    card.height = kDefaultH;
+    card.color = kPalette.first();
+
+    // Case 1: Clicked below an existing note in the same vertical column ->
+    // align X to that column and inherit its color as the same group.
+    int aboveIdx = -1;
+    double bestBottom = -1.0;
+    for (int i = 0; i < m_notes.size(); ++i) {
+        const NoteCard &n = m_notes[i];
+        if (x >= (n.x - 24.0) && x <= (n.x + n.width + 24.0) && n.y < y) {
+            const double bottom = n.y + n.height;
+            if (bottom > bestBottom) {
+                bestBottom = bottom;
+                aboveIdx = i;
+            }
+        }
+    }
+
+    if (aboveIdx >= 0) {
+        const NoteCard &above = m_notes[aboveIdx];
+        card.x = above.x;
+        card.color = above.color;
+        const double snappedY = above.y + above.height + kGap;
+        card.y = (y - (above.y + above.height) < 120.0) ? snappedY : std::max(snappedY, y - 24.0);
+        for (int guard = 0; guard < 64; ++guard) {
+            const int hit = findOverlap(card.x, card.y);
+            if (hit < 0)
+                break;
+            card.y = m_notes[hit].y + m_notes[hit].height + kGap;
+        }
+    } else if (!m_notes.isEmpty()) {
+        // Case 2: Clicked beside existing notes -> start a new column with a
+        // distinct color so it visually represents a different group.
+        int neighborIdx = -1;
+        double bestDist = 1e9;
+        for (int i = 0; i < m_notes.size(); ++i) {
+            const NoteCard &n = m_notes[i];
+            const bool sameRowBand = (y >= n.y - 24.0 && y <= n.y + n.height + 24.0);
+            const double dx = std::abs(x - (n.x + n.width * 0.5));
+            const double dy = std::abs(y - (n.y + n.height * 0.5));
+            const double score = dx + (sameRowBand ? dy * 0.1 : dy * 2.0 + 400.0);
+            if (score < bestDist) {
+                bestDist = score;
+                neighborIdx = i;
+            }
+        }
+
+        QSet<QString> usedColors;
+        for (const NoteCard &n : m_notes)
+            usedColors.insert(n.color.toLower());
+
+        QString chosenColor;
+        for (const QString &c : kPalette) {
+            if (!usedColors.contains(c.toLower())) {
+                chosenColor = c;
+                break;
+            }
+        }
+        if (chosenColor.isEmpty()) {
+            const QString neighborColor = (neighborIdx >= 0) ? m_notes[neighborIdx].color : QString();
+            int idx = 0;
+            for (int i = 0; i < kPalette.size(); ++i) {
+                if (kPalette[i].compare(neighborColor, Qt::CaseInsensitive) == 0) {
+                    idx = (i + 1) % kPalette.size();
+                    break;
+                }
+            }
+            chosenColor = kPalette[idx];
+        }
+        card.color = chosenColor;
+        card.x = std::max(kMargin, x - kDefaultW * 0.5);
+        card.y = std::max(kMargin, y - 24.0);
+
+        if (neighborIdx >= 0) {
+            const NoteCard &nb = m_notes[neighborIdx];
+            if (y >= nb.y - 24.0 && y <= nb.y + nb.height + 24.0)
+                card.y = nb.y;
+            if (findOverlap(card.x, card.y) == neighborIdx) {
+                if (x >= nb.x + nb.width * 0.5)
+                    card.x = nb.x + nb.width + kGap;
+                else if (nb.x - kDefaultW - kGap >= kMargin)
+                    card.x = nb.x - kDefaultW - kGap;
+                else
+                    card.x = nb.x + nb.width + kGap;
+            }
+        }
+
+        for (int guard = 0; guard < 64; ++guard) {
+            const int hit = findOverlap(card.x, card.y);
+            if (hit < 0)
+                break;
+            card.x = m_notes[hit].x + m_notes[hit].width + kGap;
+        }
+    } else {
+        // First note on an empty corkboard.
+        card.x = std::max(kMargin, x - kDefaultW * 0.5);
+        card.y = std::max(kMargin, y - 24.0);
+    }
+
     const int row = m_notes.size();
     beginInsertRows(QModelIndex(), row, row);
     m_notes.push_back(card);
@@ -718,7 +839,7 @@ void Backend::loadNotesForFile(const QString &scriptPath) {
                     card.id = QStringLiteral("note_%1").arg(loaded.size() + 1);
                 card.x = std::max(8.0, o.value(QStringLiteral("x")).toDouble(24.0));
                 card.y = std::max(8.0, o.value(QStringLiteral("y")).toDouble(24.0));
-                card.width = std::clamp(o.value(QStringLiteral("width")).toDouble(300.0), 150.0, 540.0);
+                card.width = std::clamp(o.value(QStringLiteral("width")).toDouble(200.0), 150.0, 540.0);
                 card.height = std::clamp(o.value(QStringLiteral("height")).toDouble(156.0), 110.0, 440.0);
                 card.title = o.value(QStringLiteral("title")).toString();
                 card.body = o.value(QStringLiteral("body")).toString();

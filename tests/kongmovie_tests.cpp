@@ -1163,6 +1163,43 @@ private slots:
         QCOMPARE(reloaded.noteCount(), 0);
         QVERIFY(!QFileInfo::exists(scriptPath + ".notes.json"));
 
+        // Smart corkboard placement: no overlap, vertical alignment + same color below,
+        // distinct color beside for new columns.
+        reloaded.addNote(120.0, 40.0); // Note 0 (column 1, yellow)
+        reloaded.addNote(135.0, 220.0); // Note 1 (below Note 0 -> aligned X, same color)
+        reloaded.addNote(290.0, 80.0); // Note 2 (beside Note 0 -> non-overlapping X, different color)
+        reloaded.addNote(300.0, 240.0); // Note 3 (below Note 2 -> aligned with Note 2, same color as Note 2)
+        QCOMPARE(reloaded.noteCount(), 4);
+        auto noteRect = [&](int r) {
+            const QModelIndex i = reloaded.noteModel()->index(r);
+            return QRectF(reloaded.noteModel()->data(i, NoteModel::XRole).toDouble(),
+                          reloaded.noteModel()->data(i, NoteModel::YRole).toDouble(),
+                          reloaded.noteModel()->data(i, NoteModel::WidthRole).toDouble(),
+                          reloaded.noteModel()->data(i, NoteModel::HeightRole).toDouble());
+        };
+        auto noteColor = [&](int r) {
+            return reloaded.noteModel()->data(reloaded.noteModel()->index(r), NoteModel::ColorRole).toString();
+        };
+        const QRectF r0 = noteRect(0), r1 = noteRect(1), r2 = noteRect(2), r3 = noteRect(3);
+        QCOMPARE(r0.width(), 200.0);
+        // Below: aligned X, placed cleanly beneath, same color.
+        QCOMPARE(r1.x(), r0.x());
+        QVERIFY(r1.y() >= r0.bottom() + 15.0);
+        QCOMPARE(noteColor(1), noteColor(0));
+        // Beside: non-overlapping X, aligned top row, different color.
+        QVERIFY(r2.x() >= r0.right() + 15.0);
+        QCOMPARE(r2.y(), r0.y());
+        QVERIFY(noteColor(2) != noteColor(0));
+        // Below Note 2: aligned with Note 2, same color as Note 2.
+        QCOMPARE(r3.x(), r2.x());
+        QVERIFY(r3.y() >= r2.bottom() + 15.0);
+        QCOMPARE(noteColor(3), noteColor(2));
+        // Pairwise zero overlap across all 4 notes.
+        const QVector<QRectF> rects{r0, r1, r2, r3};
+        for (int a = 0; a < rects.size(); ++a)
+            for (int b = a + 1; b < rects.size(); ++b)
+                QVERIFY(!rects[a].intersects(rects[b]));
+
         // Workspace layout (sidebar & corkboard open state + split width) persists across launches.
         QCOMPARE(backend.showNavigator(), true);
         QCOMPARE(backend.showCorkboard(), false);
@@ -1610,7 +1647,7 @@ private slots:
         const QPoint dclickPt = gridArea->mapToScene(QPointF(160, 140)).toPoint();
         QTest::mouseDClick(window, Qt::LeftButton, Qt::NoModifier, dclickPt);
         QTRY_COMPARE(backend.noteCount(), 1);
-        QCOMPARE(backend.noteModel()->data(backend.noteModel()->index(0), NoteModel::WidthRole).toDouble(), 300.0);
+        QCOMPARE(backend.noteModel()->data(backend.noteModel()->index(0), NoteModel::WidthRole).toDouble(), 200.0);
         QQuickItem *noteTitle0 = nullptr;
         QTRY_VERIFY((noteTitle0 = item(corkPane, "noteTitle_0")) != nullptr);
         QTRY_VERIFY(noteTitle0->property("activeFocus").toBool());

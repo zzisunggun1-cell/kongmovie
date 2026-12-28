@@ -20,10 +20,8 @@ Rectangle {
     readonly property var paletteColors: ["#FFF3A8", "#FFD1DC", "#CBE8FF", "#CCF3D8", "#E6D6FF"]
 
     function createNoteAt(x, y) {
-        const nx = Math.max(12, x - 150)
-        const ny = Math.max(12, y - 24)
         pane.focusNextCreated = true
-        backend.addNote(nx, ny)
+        backend.addNote(x, y)
         pane.focusNextCreated = false
     }
 
@@ -81,11 +79,8 @@ Rectangle {
                     text: "+"
                     font.pixelSize: 15
                     onClicked: {
-                        const offset = (backend.noteCount % 6) * 24
                         pane.focusNextCreated = true
-                        backend.addNote(
-                            boardFlick.contentX + 24 + offset,
-                            boardFlick.contentY + 24 + offset)
+                        backend.addNote(boardFlick.contentX + 120, boardFlick.contentY + 60)
                         pane.focusNextCreated = false
                     }
                     ToolTip.visible: hovered
@@ -127,10 +122,24 @@ Rectangle {
             boundsBehavior: Flickable.StopAtBounds
             interactive: false
 
-            readonly property real minCanvasW: Math.max(width, 720)
-            readonly property real minCanvasH: Math.max(height, 960)
-            contentWidth: minCanvasW
-            contentHeight: minCanvasH
+            readonly property real maxNoteRight: {
+                let r = 0
+                for (let i = 0; i < noteRepeater.count; ++i) {
+                    const c = noteRepeater.itemAt(i)
+                    if (c) r = Math.max(r, c.x + c.width + 240)
+                }
+                return r
+            }
+            readonly property real maxNoteBottom: {
+                let b = 0
+                for (let i = 0; i < noteRepeater.count; ++i) {
+                    const c = noteRepeater.itemAt(i)
+                    if (c) b = Math.max(b, c.y + c.height + 240)
+                }
+                return b
+            }
+            contentWidth: Math.max(width, 960, maxNoteRight)
+            contentHeight: Math.max(height, 1200, maxNoteBottom)
 
             ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
             ScrollBar.horizontal: ScrollBar { policy: ScrollBar.AsNeeded }
@@ -207,6 +216,7 @@ Rectangle {
 
                 // Sticky note cards
                 Repeater {
+                    id: noteRepeater
                     model: backend.noteModel
 
                     delegate: Rectangle {
