@@ -2,7 +2,7 @@
 
 ![KongMovie screenshot](docs/screenshot.png)
 
-Final Draft-inspired screenplay writer for Omarchy, supporting both **Hollywood** (US Letter, monospace) and **Korean** (A4, 충무로 style) screenplay layouts with plain-text **Fountain** (`.fountain`) storage and exact vector PDF export.
+Final Draft-inspired screenplay writer for Omarchy, supporting both **Hollywood** (A4, 12pt monospace) and **Korean** (A4, 충무로 style) screenplay layouts with plain-text **Fountain** (`.fountain`) storage and exact vector PDF export.
 
 ## Features
 
@@ -23,6 +23,7 @@ Final Draft-inspired screenplay writer for Omarchy, supporting both **Hollywood*
 | `Ctrl+1` … `Ctrl+6` | Set block type (Scene, Action, Character, Parenthetical, Dialogue, Transition) |
 | `Ctrl+Shift+F` | Switch Hollywood / Korean format |
 | `Ctrl+P` / `Ctrl+Shift+P` | Toggle Print Preview |
+| `←` / `→` / `↑` / `↓` / `PgUp` / `PgDn` | Turn pages in Print Preview |
 | `Ctrl++` / `Ctrl+-` / `Ctrl+0` | Increase / decrease / reset font size |
 | `Ctrl+B` | Toggle Scene Navigator |
 | `Ctrl+T` | Edit Title Page metadata |

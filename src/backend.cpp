@@ -569,9 +569,17 @@ void Backend::updateBlockText(int index, const QString &text) {
         emit activeBlockChanged();
     } else if (blocks[index].type == Screenplay::BlockType::Dialogue
                && prevText.trimmed().isEmpty()
-               && text.trimmed().startsWith('(')) {
+               && (text.trimmed().startsWith('(') || text.trimmed().startsWith(QChar(0xFF08)))) {
         // Smart auto-detection (Final Draft style): typing '(' at the start of
         // an empty Dialogue block switches it naturally to Parenthetical.
+        if (text.trimmed().startsWith(QChar(0xFF08))) {
+            QString normalized = text;
+            const int pos = normalized.indexOf(QChar(0xFF08));
+            if (pos >= 0) {
+                normalized[pos] = QChar('(');
+                m_model.setBlockText(index, normalized);
+            }
+        }
         m_model.setBlockType(index, Screenplay::BlockType::Parenthetical);
         emit activeBlockChanged();
     }

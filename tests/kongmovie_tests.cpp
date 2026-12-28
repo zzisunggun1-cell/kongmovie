@@ -17,12 +17,14 @@
 #include <QTextBlock>
 #include <QTextDocument>
 #include <QTextLayout>
+#include <QWheelEvent>
 #include <QtTest>
 
 #include "backend.h"
 #include "filepicker.h"
 #include "screenplay.h"
 #include "screenplayprinter.h"
+#include "smoothscroller.h"
 #include "theme.h"
 #include "translator.h"
 
@@ -186,6 +188,7 @@ private slots:
         QStandardPaths::setTestModeEnabled(true);
         QQuickStyle::setStyle("Material");
         qmlRegisterType<ScreenplayPagePreview>("KongMovie", 1, 0, "ScreenplayPagePreview");
+        qmlRegisterType<SmoothScroller>("KongMovie", 1, 0, "SmoothScroller");
     }
 
     void defaultFontSizesFollowFormat() {
@@ -231,10 +234,127 @@ private slots:
         QCOMPARE(backend.blockModel()->data(backend.blockModel()->index(2), BlockModel::TextRole).toString(),
                  QString("("));
 
+        // Full-width '（' also converts and normalizes to '('.
+        backend.handleEnter(2, 9, "(quietly)");
+        QCOMPARE(backend.activeBlock(), 3);
+        QCOMPARE(backend.activeBlockType(), static_cast<int>(Screenplay::BlockType::Dialogue));
+        backend.updateBlockText(3, QString(QChar(0xFF08)));
+        QCOMPARE(backend.activeBlockType(), static_cast<int>(Screenplay::BlockType::Parenthetical));
+        QCOMPARE(backend.blockModel()->data(backend.blockModel()->index(3), BlockModel::TextRole).toString(),
+                 QString("("));
+
         // Editing an existing Dialogue block to contain '(' keeps it as Dialogue.
+        backend.setActiveBlock(2);
         backend.setBlockType(2, static_cast<int>(Screenplay::BlockType::Dialogue));
         backend.updateBlockText(2, "Hello (softly)");
         QCOMPARE(backend.activeBlockType(), static_cast<int>(Screenplay::BlockType::Dialogue));
+    }
+
+    void previewArrowKeysAndSmoothTouchpadScroll() {
+        QTemporaryDir dir;
+        const QString langFile = dir.filePath("language");
+        QVERIFY(write(langFile, "en\n"));
+
+        Translator translator(langFile);
+        QCoreApplication::installTranslator(&translator);
+        Theme theme(dir.path());
+        FakeFilePicker picker;
+
+        QString script = "Title: Long Test\nAuthor: Tester\n\nFormat: hollywood\n\n";
+        for (int i = 1; i <= 40; ++i) {
+            script += QString("INT. LOCATION %1 - DAY\n\n"
+                              "Action paragraph %1 describing a continuous movement down the corridor.\n\n"
+                              "MINJI\nLine %1 spoken aloud in the hall.\n\n")
+                          .arg(i);
+        }
+        const QString path = dir.filePath("scroll_test.fountain");
+        QVERIFY(write(path, script.toUtf8()));
+
+        Backend backend(&picker, Screenplay::FormatStyle::Hollywood);
+        QVERIFY(backend.loadFromFile(path));
+        QVERIFY(backend.previewPageCount() >= 4);
+
+        QStringList warnings;
+        QQmlApplicationEngine engine;
+        QObject::connect(&engine, &QQmlEngine::warnings, &engine, [&](const QList<QQmlError> &errs) {
+            for (const auto &e : errs)
+                warnings << e.toString();
+        });
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.load(QUrl("qrc:/Main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        window->requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(window));
+
+        // 1. Touchpad scroll with kinetic coasting in the Editor.
+        auto *blockList = item(window->contentItem(), "blockList");
+        QVERIFY(blockList);
+        const QPointF editorCenter = blockList->mapToScene(QPointF(blockList->width() / 2, blockList->height() / 2));
+        const double startY = blockList->property("contentY").toDouble();
+
+        auto sendWheel = [&](const QPointF &pos, const QPoint &pixelDelta, const QPoint &angleDelta,
+                             Qt::ScrollPhase phase) {
+            QWheelEvent ev(pos, pos, pixelDelta, angleDelta, Qt::NoButton, Qt::NoModifier, phase, false);
+            QCoreApplication::sendEvent(window, &ev);
+        };
+
+        sendWheel(editorCenter, QPoint(0, 0), QPoint(0, 0), Qt::ScrollBegin);
+        for (int i = 0; i < 4; ++i) {
+            sendWheel(editorCenter, QPoint(0, -45), QPoint(0, -45), Qt::ScrollUpdate);
+            QTest::qWait(12);
+        }
+        const double beforeCoastY = blockList->property("contentY").toDouble();
+        QVERIFY2(beforeCoastY > startY + 150.0,
+                 qPrintable(QString("Expected immediate touchpad scroll: start=%1 now=%2").arg(startY).arg(beforeCoastY)));
+
+        sendWheel(editorCenter, QPoint(0, 0), QPoint(0, 0), Qt::ScrollEnd);
+        QTRY_VERIFY_WITH_TIMEOUT(blockList->property("contentY").toDouble() > beforeCoastY + 40.0, 600);
+
+        // Discrete mouse wheel smoothly eases back upward.
+        const double afterCoastY = blockList->property("contentY").toDouble();
+        sendWheel(editorCenter, QPoint(0, 0), QPoint(0, 240), Qt::NoScrollPhase);
+        QTRY_VERIFY_WITH_TIMEOUT(blockList->property("contentY").toDouble() < afterCoastY - 80.0, 600);
+
+        // 2. Switch to Print Preview and test arrow-key page navigation.
+        QTest::keyClick(window, Qt::Key_P, Qt::ControlModifier);
+        auto *previewList = item(window->contentItem(), "previewList");
+        QVERIFY(previewList);
+        QTRY_COMPARE(window->property("mode").toInt(), 1);
+        QTRY_VERIFY(previewList->height() > 100);
+        QCOMPARE(window->property("previewPage").toInt(), 0);
+
+        QTest::keyClick(window, Qt::Key_Right);
+        QTRY_COMPARE(window->property("previewPage").toInt(), 1);
+        QTest::keyClick(window, Qt::Key_Down);
+        QTRY_COMPARE(window->property("previewPage").toInt(), 2);
+        QTest::keyClick(window, Qt::Key_Left);
+        QTRY_COMPARE(window->property("previewPage").toInt(), 1);
+        QTest::keyClick(window, Qt::Key_Up);
+        QTRY_COMPARE(window->property("previewPage").toInt(), 0);
+        QTest::keyClick(window, Qt::Key_End);
+        QTRY_COMPARE(window->property("previewPage").toInt(), backend.previewPageCount() - 1);
+        QTest::keyClick(window, Qt::Key_Home);
+        QTRY_COMPARE(window->property("previewPage").toInt(), 0);
+
+        // 3. Touchpad scroll glides smoothly across pages in Print Preview and updates page indicator.
+        const QPointF previewCenter = previewList->mapToScene(QPointF(previewList->width() / 2, previewList->height() / 2));
+        QTRY_VERIFY(previewList->property("contentY").toDouble() <= previewList->property("originY").toDouble() + 2.0);
+
+        sendWheel(previewCenter, QPoint(0, 0), QPoint(0, 0), Qt::ScrollBegin);
+        for (int i = 0; i < 6; ++i) {
+            sendWheel(previewCenter, QPoint(0, -120), QPoint(0, -120), Qt::ScrollUpdate);
+            QTest::qWait(12);
+        }
+        sendWheel(previewCenter, QPoint(0, 0), QPoint(0, 0), Qt::ScrollEnd);
+        QTRY_VERIFY_WITH_TIMEOUT(window->property("previewPage").toInt() >= 1, 1000);
+
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
+        QCoreApplication::removeTranslator(&translator);
     }
 
     void remembersAndResumesLastFile() {
@@ -947,6 +1067,17 @@ private slots:
         typeText("MINJI");
         QTest::keyClick(window, Qt::Key_Return);
         QTRY_COMPARE(backend.blockModel()->rowCount(), 3);
+        QCOMPARE(backend.activeBlockType(), static_cast<int>(Screenplay::BlockType::Dialogue));
+        QQuickItem *editor2 = nullptr;
+        QTRY_VERIFY((editor2 = item(window->contentItem(), "editor_2")) != nullptr);
+        QTRY_VERIFY(editor2->property("activeFocus").toBool());
+        // Typing '(' right after Character -> Enter switches Dialogue to Parenthetical seamlessly.
+        QTest::keyClick(window, Qt::Key_ParenLeft, Qt::ShiftModifier);
+        QTRY_COMPARE(backend.activeBlockType(), static_cast<int>(Screenplay::BlockType::Parenthetical));
+        QVERIFY(editor2->property("activeFocus").toBool());
+        typeText("quietly)");
+        QTest::keyClick(window, Qt::Key_Return);
+        QTRY_COMPARE(backend.blockModel()->rowCount(), 4);
         QCOMPARE(backend.activeBlockType(), static_cast<int>(Screenplay::BlockType::Dialogue));
 
         // Toggle Hollywood -> Korean format via shortcut.

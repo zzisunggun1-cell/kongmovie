@@ -16,6 +16,7 @@
 
 #include "backend.h"
 #include "screenplayprinter.h"
+#include "smoothscroller.h"
 #include "theme.h"
 #include "translator.h"
 
@@ -71,6 +72,7 @@ int main(int argc, char *argv[]) {
     app.installTranslator(&translator);
 
     qmlRegisterType<ScreenplayPagePreview>("KongMovie", 1, 0, "ScreenplayPagePreview");
+    qmlRegisterType<SmoothScroller>("KongMovie", 1, 0, "SmoothScroller");
 
     const auto defaultFormat = translator.language().startsWith("ko")
                                  ? Screenplay::FormatStyle::Korean

@@ -32,6 +32,26 @@ ApplicationWindow {
 
     readonly property bool modalOpen: helpPopup.opened || titleDialog.opened || unsavedDialog.opened
 
+    function goToPreviewPage(pageIdx, instant) {
+        const count = Math.max(1, backend.previewPageCount)
+        const target = Math.max(0, Math.min(count - 1, pageIdx))
+        win.previewPage = target
+        previewList.scrollToPage(target, instant === true)
+    }
+
+    onModeChanged: {
+        if (mode === 1) {
+            editorScroller.stop()
+            Qt.callLater(() => {
+                previewList.scrollToPage(win.previewPage, true)
+                previewList.forceActiveFocus()
+            })
+        } else {
+            previewScroller.stop()
+            Qt.callLater(() => backend.requestFocus(backend.activeBlock, -1))
+        }
+    }
+
     function guardUnsaved(actionName) {
         if (!backend.dirty) {
             runAction(actionName)
@@ -79,7 +99,7 @@ ApplicationWindow {
         target: backend
         function onPreviewChanged() {
             if (win.previewPage >= backend.previewPageCount)
-                win.previewPage = Math.max(0, backend.previewPageCount - 1)
+                win.goToPreviewPage(Math.max(0, backend.previewPageCount - 1), true)
         }
     }
 
@@ -115,6 +135,36 @@ ApplicationWindow {
     Shortcut { sequence: "Ctrl+4"; enabled: !win.modalOpen; onActivated: backend.setBlockType(backend.activeBlock, 3) }
     Shortcut { sequence: "Ctrl+5"; enabled: !win.modalOpen; onActivated: backend.setBlockType(backend.activeBlock, 4) }
     Shortcut { sequence: "Ctrl+6"; enabled: !win.modalOpen; onActivated: backend.setBlockType(backend.activeBlock, 5) }
+    Shortcut {
+        sequence: "Left"
+        enabled: win.mode === 1 && !win.modalOpen
+        onActivated: win.goToPreviewPage(win.previewPage + (win.rightToLeft ? 1 : -1), false)
+    }
+    Shortcut {
+        sequence: "Right"
+        enabled: win.mode === 1 && !win.modalOpen
+        onActivated: win.goToPreviewPage(win.previewPage + (win.rightToLeft ? -1 : 1), false)
+    }
+    Shortcut {
+        sequences: ["Up", "PageUp"]
+        enabled: win.mode === 1 && !win.modalOpen
+        onActivated: win.goToPreviewPage(win.previewPage - 1, false)
+    }
+    Shortcut {
+        sequences: ["Down", "PageDown"]
+        enabled: win.mode === 1 && !win.modalOpen
+        onActivated: win.goToPreviewPage(win.previewPage + 1, false)
+    }
+    Shortcut {
+        sequence: "Home"
+        enabled: win.mode === 1 && !win.modalOpen
+        onActivated: win.goToPreviewPage(0, false)
+    }
+    Shortcut {
+        sequence: "End"
+        enabled: win.mode === 1 && !win.modalOpen
+        onActivated: win.goToPreviewPage(backend.previewPageCount - 1, false)
+    }
 
     Item {
         anchors.fill: parent
@@ -526,6 +576,25 @@ ApplicationWindow {
                                         spacing: 0
                                         boundsBehavior: Flickable.StopAtBounds
 
+                                        property bool userScrolling: false
+
+                                        ScrollBar.vertical: ScrollBar {
+                                            policy: ScrollBar.AsNeeded
+                                        }
+
+                                        SmoothScroller {
+                                            id: editorScroller
+                                            objectName: "editorScroller"
+                                            target: blockList
+                                            hitArea: sheetViewport
+                                            enabled: win.mode === 0 && !win.modalOpen
+                                            contentScale: sheetViewport.sheetScale
+                                            onUserScrolled: {
+                                                blockList.userScrolling = true
+                                                scrollAnim.stop()
+                                            }
+                                        }
+
                                         // Generous space below the last line (Final Draft style) so
                                         // a newly started page can always scroll right to the top.
                                         footer: Item {
@@ -541,10 +610,13 @@ ApplicationWindow {
                                             easing.type: Easing.OutCubic
                                         }
 
-                                        onMovementStarted: scrollAnim.stop()
+                                        onMovementStarted: {
+                                            userScrolling = true
+                                            scrollAnim.stop()
+                                        }
 
                                         onContentHeightChanged: {
-                                            if (win.mode !== 0)
+                                            if (win.mode !== 0 || userScrolling || editorScroller.active || moving)
                                                 return
                                             const activeRow = blockList.itemAtIndex(backend.activeBlock)
                                             if (activeRow && typeof activeRow.scrollCursorIntoView === "function")
@@ -556,6 +628,7 @@ ApplicationWindow {
                                             function onFocusRequested() {
                                                 if (win.mode !== 0)
                                                     return
+                                                blockList.userScrolling = false
                                                 const targetIdx = backend.focusRequestBlock
                                                 blockList.positionViewAtIndex(targetIdx, ListView.Contain)
                                                 Qt.callLater(() => {
@@ -569,6 +642,7 @@ ApplicationWindow {
                                         function ensureCursorVisible(editorItem, localY, localHeight, preferPageTop, rowItem) {
                                             if (!editorItem || !editorItem.visible || height <= 0)
                                                 return
+                                            userScrolling = false
                                             const pt = editorItem.mapToItem(blockList, 0, localY)
                                             const topPad = 24 * sheetViewport.unitScale
                                             const bottomPad = Math.min(height * 0.35, 160 * sheetViewport.unitScale)
@@ -594,6 +668,7 @@ ApplicationWindow {
                                             targetY = Math.max(originY, Math.min(maxScrollY, targetY))
                                             if (Math.abs(targetY - contentY) < 1)
                                                 return
+                                            editorScroller.stop()
                                             scrollAnim.stop()
                                             if (forceInstant) {
                                                 contentY = targetY
@@ -654,7 +729,7 @@ ApplicationWindow {
                                         enabled: win.previewPage > 0
                                         text: "‹"
                                         font.pixelSize: 16
-                                        onClicked: win.previewPage = Math.max(0, win.previewPage - 1)
+                                        onClicked: win.goToPreviewPage(win.previewPage - 1, false)
                                     }
 
                                     Label {
@@ -676,7 +751,7 @@ ApplicationWindow {
                                         enabled: win.previewPage + 1 < backend.previewPageCount
                                         text: "›"
                                         font.pixelSize: 16
-                                        onClicked: win.previewPage = Math.min(backend.previewPageCount - 1, win.previewPage + 1)
+                                        onClicked: win.goToPreviewPage(win.previewPage + 1, false)
                                     }
 
                                     Label {
@@ -743,16 +818,111 @@ ApplicationWindow {
                                 }
                             }
 
-                            Item {
+                            ListView {
+                                id: previewList
+                                objectName: "previewList"
                                 Layout.fillWidth: true
                                 Layout.fillHeight: true
+                                clip: true
+                                focus: win.mode === 1
+                                model: Math.max(1, backend.previewPageCount)
+                                spacing: 8
+                                topMargin: 12
+                                bottomMargin: 20
+                                boundsBehavior: Flickable.StopAtBounds
+                                cacheBuffer: Math.max(800, pageSlotHeight * 2)
 
-                                ScreenplayPagePreview {
-                                    objectName: "pagePreview"
-                                    anchors.fill: parent
-                                    anchors.margins: 16
-                                    documentBackend: backend
-                                    pageIndex: win.previewPage
+                                readonly property real pageAspect: {
+                                    const w = backend.pageMetrics.pageWidthPt || 595.28
+                                    const h = backend.pageMetrics.pageHeightPt || 841.89
+                                    return w / h
+                                }
+                                readonly property real maxPageW: Math.max(240, width - 32)
+                                readonly property real maxPageH: Math.max(320, height - 24)
+                                readonly property real pageSlotHeight: Math.round(Math.min(maxPageH, maxPageW / pageAspect))
+                                readonly property real pageSlotWidth: Math.round(pageSlotHeight * pageAspect)
+                                property bool programmaticJump: false
+
+                                ScrollBar.vertical: ScrollBar {
+                                    policy: ScrollBar.AsNeeded
+                                }
+
+                                SmoothScroller {
+                                    id: previewScroller
+                                    objectName: "previewScroller"
+                                    target: previewList
+                                    enabled: win.mode === 1 && !win.modalOpen
+                                    contentScale: 1.0
+                                    onUserScrolled: {
+                                        previewScrollAnim.stop()
+                                        previewList.programmaticJump = false
+                                    }
+                                }
+
+                                NumberAnimation {
+                                    id: previewScrollAnim
+                                    target: previewList
+                                    property: "contentY"
+                                    duration: 180
+                                    easing.type: Easing.OutCubic
+                                    onStopped: previewList.programmaticJump = false
+                                }
+
+                                onMovementStarted: {
+                                    previewScrollAnim.stop()
+                                    programmaticJump = false
+                                }
+
+                                function pageTargetY(pageIdx) {
+                                    const stride = Math.max(1, pageSlotHeight + spacing)
+                                    const minY = originY
+                                    const maxY = Math.max(originY, originY + contentHeight - height)
+                                    const desired = originY + pageIdx * stride
+                                    return Math.max(minY, Math.min(maxY, desired))
+                                }
+
+                                function scrollToPage(pageIdx, instant) {
+                                    if (height <= 0)
+                                        return
+                                    previewScroller.stop()
+                                    previewScrollAnim.stop()
+                                    const targetY = pageTargetY(pageIdx)
+                                    if (instant || Math.abs(targetY - contentY) < 1) {
+                                        programmaticJump = true
+                                        contentY = targetY
+                                        programmaticJump = false
+                                        return
+                                    }
+                                    programmaticJump = true
+                                    previewScrollAnim.from = contentY
+                                    previewScrollAnim.to = targetY
+                                    previewScrollAnim.start()
+                                }
+
+                                onContentYChanged: {
+                                    if (win.mode !== 1 || height <= 0 || programmaticJump || previewScrollAnim.running)
+                                        return
+                                    const stride = Math.max(1, pageSlotHeight + spacing)
+                                    const centerOffset = (contentY - originY) + height * 0.45
+                                    const idx = Math.max(0, Math.min(Math.max(0, backend.previewPageCount - 1),
+                                                                     Math.floor(centerOffset / stride)))
+                                    if (idx !== win.previewPage)
+                                        win.previewPage = idx
+                                }
+
+                                delegate: Item {
+                                    required property int index
+                                    width: previewList.width
+                                    height: previewList.pageSlotHeight
+
+                                    ScreenplayPagePreview {
+                                        objectName: index === win.previewPage ? "pagePreview" : ("pagePreview_" + index)
+                                        width: previewList.pageSlotWidth
+                                        height: previewList.pageSlotHeight
+                                        anchors.horizontalCenter: parent.horizontalCenter
+                                        documentBackend: backend
+                                        pageIndex: index
+                                    }
                                 }
                             }
                         }
@@ -885,6 +1055,7 @@ ApplicationWindow {
                     { keys: "Ctrl+1 … Ctrl+6", action: qsTr("Scene, Action, Character, Paren., Dialogue, Transition") },
                     { keys: "Ctrl+Shift+F", action: qsTr("Switch Hollywood / Korean format") },
                     { keys: "Ctrl+P", action: qsTr("Toggle print preview") },
+                    { keys: "← / → / ↑ / ↓", action: qsTr("Turn pages in print preview") },
                     { keys: "Ctrl++ / - / 0", action: qsTr("Increase / decrease / reset font size") },
                     { keys: "Ctrl+B", action: qsTr("Toggle scene navigator") },
                     { keys: "Ctrl+T", action: qsTr("Edit title page") },
