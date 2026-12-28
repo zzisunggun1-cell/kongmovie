@@ -1787,17 +1787,61 @@ private slots:
         const QString secondName = name1Before->property("text").toString();
         QVERIFY(!firstName.isEmpty() && !secondName.isEmpty() && firstName != secondName);
 
-        // Drag card 0's grip downward past card 1's center to swap order.
+        // Type a long role and multiple bio lines into card 0 and verify cursors stay strictly inside.
+        auto *role0 = item(card0, "charRole_0");
+        auto *bio0 = item(card0, "charBio_0");
+        QVERIFY(role0 && bio0);
+        clickItem(role0);
+        QTRY_VERIFY(role0->property("activeFocus").toBool());
+        typeText("30s detective investigating a long unsolved case in Seoul");
+        QVERIFY(role0->x() + role0->width() <= card0->width());
+
+        const double initialCardH = card0->height();
+        clickItem(bio0);
+        QTRY_VERIFY(bio0->property("activeFocus").toBool());
+        for (int line = 0; line < 6; ++line) {
+            typeText("Character detail line");
+            QTest::keyClick(window, Qt::Key_Return);
+        }
+        QTRY_VERIFY(card0->height() > initialCardH + 20.0);
+        const QRectF bioCursor = bio0->property("cursorRectangle").toRectF();
+        const QPointF cursorInCard = bio0->mapToItem(card0, QPointF(bioCursor.x(), bioCursor.y() + bioCursor.height()));
+        QVERIFY2(cursorInCard.x() >= 0.0 && cursorInCard.x() <= card0->width(),
+                 qPrintable(QStringLiteral("cursorX=%1 cardW=%2").arg(cursorInCard.x()).arg(card0->width())));
+        QVERIFY2(cursorInCard.y() <= card0->height(),
+                 qPrintable(QStringLiteral("cursorY=%1 cardH=%2").arg(cursorInCard.y()).arg(card0->height())));
+
+        // Drag tall card 0's grip downward past shorter card 1 to swap order smoothly,
+        // preserving card 0's edited bio, then drag it back upward to index 0.
         auto *grip0 = item(card0, "charDragGrip_0");
         QVERIFY(grip0);
         const QPoint dragStart = grip0->mapToScene(QPointF(grip0->width() / 2, grip0->height() / 2)).toPoint();
-        const QPoint dragEnd = card1->mapToScene(QPointF(card1->width() / 2, card1->height() * 0.75)).toPoint();
+        const QPoint dragEnd = card1->mapToScene(QPointF(card1->width() / 2, card1->height() * 0.85)).toPoint();
         QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, dragStart);
-        QTest::mouseMove(window, QPoint(dragStart.x(), (dragStart.y() + dragEnd.y()) / 2), 20);
-        QTest::mouseMove(window, dragEnd, 20);
+        for (int step = 1; step <= 8; ++step) {
+            const int y = dragStart.y() + ((dragEnd.y() - dragStart.y()) * step) / 8;
+            QTest::mouseMove(window, QPoint(dragStart.x(), y), 15);
+        }
         QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, dragEnd);
         QTRY_COMPARE(item(window->contentItem(), "charName_0")->property("text").toString(), secondName);
         QTRY_COMPARE(item(window->contentItem(), "charName_1")->property("text").toString(), firstName);
+        QVERIFY(item(window->contentItem(), "charBio_1")->property("text").toString().contains("Character detail line"));
+
+        auto *swappedCard0 = item(window->contentItem(), "charCard_0");
+        auto *swappedCard1 = item(window->contentItem(), "charCard_1");
+        auto *grip1 = item(window->contentItem(), "charDragGrip_1");
+        QVERIFY(swappedCard0 && swappedCard1 && grip1);
+        QTRY_VERIFY(swappedCard0->y() < swappedCard1->y());
+        const QPoint upStart = grip1->mapToScene(QPointF(grip1->width() / 2, grip1->height() / 2)).toPoint();
+        const QPoint upEnd = swappedCard0->mapToScene(QPointF(swappedCard0->width() / 2, 18)).toPoint();
+        QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, upStart);
+        for (int step = 1; step <= 8; ++step) {
+            const int y = upStart.y() + ((upEnd.y() - upStart.y()) * step) / 8;
+            QTest::mouseMove(window, QPoint(upStart.x(), y), 15);
+        }
+        QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, upEnd);
+        QTRY_COMPARE(item(window->contentItem(), "charName_0")->property("text").toString(), firstName);
+        QTRY_COMPARE(item(window->contentItem(), "charName_1")->property("text").toString(), secondName);
 
         QTest::keyClick(window, Qt::Key_Escape);
         QTRY_VERIFY(!synopsisDialog->property("visible").toBool());
