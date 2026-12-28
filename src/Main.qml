@@ -29,7 +29,7 @@ ApplicationWindow {
     property int previewPage: 0
     property string pendingAction: ""
 
-    readonly property bool modalOpen: helpPopup.opened || titleDialog.opened || unsavedDialog.opened || pageNumberPopup.opened || themeModePopup.opened || spellCheckPopup.opened
+    readonly property bool modalOpen: helpPopup.opened || titleDialog.opened || synopsisDialog.opened || unsavedDialog.opened || pageNumberPopup.opened || themeModePopup.opened || spellCheckPopup.opened
 
     function goToPreviewPage(pageIdx, instant) {
         const count = Math.max(1, backend.previewPageCount)
@@ -124,6 +124,7 @@ ApplicationWindow {
     Shortcut { sequence: "Ctrl+Shift+F"; onActivated: backend.toggleFormat() }
     Shortcut { sequence: "Ctrl+B"; onActivated: backend.showNavigator = !backend.showNavigator }
     Shortcut { sequence: "Ctrl+M"; onActivated: backend.showCorkboard = !backend.showCorkboard }
+    Shortcut { sequence: "Ctrl+I"; onActivated: synopsisDialog.opened ? synopsisDialog.close() : synopsisDialog.open() }
     Shortcut { sequence: "Ctrl+T"; onActivated: titleDialog.open() }
     Shortcut { sequences: ["Ctrl++", "Ctrl+="]; onActivated: backend.increaseFontSize() }
     Shortcut { sequence: "Ctrl+-"; onActivated: backend.decreaseFontSize() }
@@ -518,6 +519,8 @@ ApplicationWindow {
                     ToolButton {
                         id: corkboardBtn
                         objectName: "corkboardBtn"
+                        leftPadding: 8
+                        rightPadding: 8
                         focusPolicy: Qt.NoFocus
                         text: qsTr("Notes")
                         font.pixelSize: 12
@@ -546,6 +549,20 @@ ApplicationWindow {
                         }
                     }
                     ToolButton {
+                        objectName: "synopsisBtn"
+                        leftPadding: 8
+                        rightPadding: 8
+                        focusPolicy: Qt.NoFocus
+                        text: qsTr("Synopsis")
+                        font.pixelSize: 12
+                        onClicked: synopsisDialog.open()
+                        ToolTip.visible: hovered
+                        ToolTip.delay: 400
+                        ToolTip.text: qsTr("Open synopsis & character profiles (Ctrl+I)")
+                    }
+                    ToolButton {
+                        leftPadding: 8
+                        rightPadding: 8
                         focusPolicy: Qt.NoFocus
                         text: qsTr("Title")
                         font.pixelSize: 12
@@ -1599,6 +1616,7 @@ ApplicationWindow {
                     { keys: "Ctrl++ / - / 0", action: qsTr("Increase / decrease / reset font size") },
                     { keys: "Ctrl+B", action: qsTr("Toggle scene navigator") },
                     { keys: "Ctrl+M", action: qsTr("Toggle corkboard notes") },
+                    { keys: "Ctrl+I", action: qsTr("Open synopsis & character profiles") },
                     { keys: "Ctrl+T", action: qsTr("Edit title page") },
                     { keys: "Ctrl+N / O / S", action: qsTr("New / Open / Save Fountain file") },
                     { keys: "Ctrl+E", action: qsTr("Export PDF") },
@@ -1624,6 +1642,211 @@ ApplicationWindow {
                         text: modelData.action
                         font.pixelSize: 12
                         horizontalAlignment: Text.AlignLeft
+                    }
+                }
+            }
+        }
+    }
+
+    // Synopsis & Character Profiles dialog
+    Dialog {
+        id: synopsisDialog
+        objectName: "synopsisDialog"
+        anchors.centerIn: Overlay.overlay
+        width: Math.min(720, win.width - 64)
+        height: Math.min(560, win.height - 80)
+        modal: true
+        title: qsTr("Synopsis")
+        standardButtons: Dialog.Save | Dialog.Cancel
+        Material.roundedScale: theme.radius
+        property int activeTab: 0 // 0 = Plot, 1 = Characters
+
+        background: Rectangle {
+            color: theme.background
+            border.color: win.dividerColor
+            radius: theme.radius
+        }
+
+        onOpened: {
+            synopsisArea.text = backend.synopsis
+            characterNotesArea.text = backend.characterNotes
+            Qt.callLater(() => {
+                if (activeTab === 0)
+                    synopsisArea.forceActiveFocus()
+                else
+                    characterNotesArea.forceActiveFocus()
+            })
+        }
+        onAccepted: backend.setSynopsisData(synopsisArea.text, characterNotesArea.text)
+
+        ColumnLayout {
+            anchors.fill: parent
+            spacing: 12
+            LayoutMirroring.enabled: win.rightToLeft
+            LayoutMirroring.childrenInherit: true
+
+            // Tab switcher: Plot / Character profiles + Import cast helper
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 8
+
+                Rectangle {
+                    Layout.preferredHeight: 30
+                    Layout.preferredWidth: synopsisTabRow.implicitWidth + 6
+                    radius: Math.min(4, theme.radius)
+                    color: win.chromeColor
+                    border.color: win.dividerColor
+
+                    RowLayout {
+                        id: synopsisTabRow
+                        anchors.fill: parent
+                        anchors.margins: 3
+                        spacing: 2
+
+                        Rectangle {
+                            objectName: "synopsisPlotTab"
+                            Layout.fillHeight: true
+                            Layout.preferredWidth: plotTabLabel.implicitWidth + 22
+                            radius: Math.min(3, theme.radius)
+                            color: synopsisDialog.activeTab === 0
+                                   ? theme.accent
+                                   : (plotTabMouse.containsMouse
+                                      ? Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.08)
+                                      : "transparent")
+
+                            Label {
+                                id: plotTabLabel
+                                anchors.centerIn: parent
+                                text: qsTr("Plot")
+                                font.pixelSize: 12
+                                font.bold: synopsisDialog.activeTab === 0
+                                color: synopsisDialog.activeTab === 0 ? theme.accentForeground : theme.foreground
+                            }
+                            MouseArea {
+                                id: plotTabMouse
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: {
+                                    synopsisDialog.activeTab = 0
+                                    synopsisArea.forceActiveFocus()
+                                }
+                            }
+                        }
+
+                        Rectangle {
+                            objectName: "synopsisCharactersTab"
+                            Layout.fillHeight: true
+                            Layout.preferredWidth: charsTabLabel.implicitWidth + 22
+                            radius: Math.min(3, theme.radius)
+                            color: synopsisDialog.activeTab === 1
+                                   ? theme.accent
+                                   : (charsTabMouse.containsMouse
+                                      ? Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.08)
+                                      : "transparent")
+
+                            Label {
+                                id: charsTabLabel
+                                anchors.centerIn: parent
+                                text: qsTr("Character profiles")
+                                font.pixelSize: 12
+                                font.bold: synopsisDialog.activeTab === 1
+                                color: synopsisDialog.activeTab === 1 ? theme.accentForeground : theme.foreground
+                            }
+                            MouseArea {
+                                id: charsTabMouse
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: {
+                                    synopsisDialog.activeTab = 1
+                                    characterNotesArea.forceActiveFocus()
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Item { Layout.fillWidth: true }
+
+                ToolButton {
+                    objectName: "importCastBtn"
+                    visible: synopsisDialog.activeTab === 1
+                    focusPolicy: Qt.NoFocus
+                    text: qsTr("Import cast")
+                    font.pixelSize: 11
+                    onClicked: {
+                        const cast = backend.scriptCharacters()
+                        let cur = characterNotesArea.text
+                        for (let i = 0; i < cast.length; ++i) {
+                            const name = cast[i]
+                            if (cur.indexOf(name) >= 0)
+                                continue
+                            if (cur.length > 0 && !cur.endsWith("\n"))
+                                cur += "\n"
+                            if (cur.length > 0 && !cur.endsWith("\n\n"))
+                                cur += "\n"
+                            cur += "• " + name + "\n- "
+                        }
+                        characterNotesArea.text = cur
+                        characterNotesArea.cursorPosition = characterNotesArea.text.length
+                        characterNotesArea.forceActiveFocus()
+                    }
+                }
+            }
+
+            StackLayout {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                currentIndex: synopsisDialog.activeTab
+
+                // Tab 0: Plot / Synopsis
+                Rectangle {
+                    color: win.paperColor
+                    border.color: win.dividerColor
+                    radius: Math.min(4, theme.radius)
+
+                    ScrollView {
+                        anchors.fill: parent
+                        anchors.margins: 2
+                        clip: true
+
+                        TextArea {
+                            id: synopsisArea
+                            objectName: "synopsisArea"
+                            wrapMode: TextArea.Wrap
+                            font.pixelSize: 13
+                            color: theme.foreground
+                            selectionColor: theme.accent
+                            selectedTextColor: theme.accentForeground
+                            placeholderText: qsTr("Write the logline and story synopsis...")
+                            background: null
+                        }
+                    }
+                }
+
+                // Tab 1: Character Profiles
+                Rectangle {
+                    color: win.paperColor
+                    border.color: win.dividerColor
+                    radius: Math.min(4, theme.radius)
+
+                    ScrollView {
+                        anchors.fill: parent
+                        anchors.margins: 2
+                        clip: true
+
+                        TextArea {
+                            id: characterNotesArea
+                            objectName: "characterNotesArea"
+                            wrapMode: TextArea.Wrap
+                            font.pixelSize: 13
+                            color: theme.foreground
+                            selectionColor: theme.accent
+                            selectedTextColor: theme.accentForeground
+                            placeholderText: qsTr("Describe each character's age, personality, goal, and relationships...")
+                            background: null
+                        }
                     }
                 }
             }

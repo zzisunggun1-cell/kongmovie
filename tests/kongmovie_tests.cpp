@@ -1230,6 +1230,13 @@ private slots:
         restoredLayout.setShowNavigator(true);
         restoredLayout.setShowCorkboard(false);
         restoredLayout.setCorkboardWidth(0);
+
+        // Synopsis & Character profiles persist in the same per-script sidecar JSON.
+        backend.setSynopsisData("폐건물에서 시작되는 미스터리.", "• 경은 (24)\n- 촬영 감독");
+        Backend reloadedSyn(&picker, Screenplay::FormatStyle::Korean);
+        QVERIFY(reloadedSyn.loadFromFile(scriptPath));
+        QCOMPARE(reloadedSyn.synopsis(), QString("폐건물에서 시작되는 미스터리."));
+        QCOMPARE(reloadedSyn.characterNotes(), QString("• 경은 (24)\n- 촬영 감독"));
     }
 
     void fakePickerReportsErrorsAndLoadsFiles() {
@@ -1743,6 +1750,19 @@ private slots:
         QCOMPARE(backend.paginated().pageNumberOptions.startFromFirstPage, false);
         QTest::keyClick(window, Qt::Key_Escape);
         QTRY_VERIFY(!pageNumPopup->property("visible").toBool());
+
+        // Open Synopsis & Character Profiles dialog via top button, switch tabs, and dismiss.
+        auto *synopsisBtn = item(window->contentItem(), "synopsisBtn");
+        auto *synopsisDialog = window->findChild<QObject *>("synopsisDialog");
+        QVERIFY(synopsisBtn && synopsisDialog);
+        clickItem(synopsisBtn);
+        QTRY_VERIFY(synopsisDialog->property("opened").toBool());
+        auto *charsTab = item(window->contentItem(), "synopsisCharactersTab");
+        QVERIFY(charsTab);
+        clickItem(charsTab);
+        QCOMPARE(synopsisDialog->property("activeTab").toInt(), 1);
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!synopsisDialog->property("visible").toBool());
 
         // Open Title Page dialog with Ctrl+T and dismiss with Escape.
         auto *titleDialog = window->findChild<QObject *>("titleDialog");

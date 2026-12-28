@@ -162,6 +162,10 @@ class Backend : public QObject {
     Q_PROPERTY(bool showCorkboard READ showCorkboard WRITE setShowCorkboard NOTIFY workspaceLayoutChanged)
     Q_PROPERTY(int corkboardWidth READ corkboardWidth WRITE setCorkboardWidth NOTIFY workspaceLayoutChanged)
 
+    // Per-script synopsis & character profiles (stored in sidecar .notes.json)
+    Q_PROPERTY(QString synopsis READ synopsis NOTIFY synopsisChanged)
+    Q_PROPERTY(QString characterNotes READ characterNotes NOTIFY synopsisChanged)
+
     // Localized status / error message (rebuilt on language switch).
     Q_PROPERTY(QString statusMessage READ statusMessage NOTIFY statusChanged)
     Q_PROPERTY(bool statusIsError READ statusIsError NOTIFY statusChanged)
@@ -230,6 +234,8 @@ public:
     void setShowCorkboard(bool show);
     int corkboardWidth() const { return m_corkboardWidth; }
     void setCorkboardWidth(int width);
+    QString synopsis() const { return m_synopsis; }
+    QString characterNotes() const { return m_characterNotes; }
     SpellChecker *spellChecker() { return &m_spellChecker; }
     void startSpellChecker();
     QString statusMessage() const;
@@ -292,6 +298,8 @@ public:
     Q_INVOKABLE void setNoteColor(const QString &id, const QString &color);
     Q_INVOKABLE void bringNoteToFront(const QString &id);
     Q_INVOKABLE void removeNote(const QString &id);
+    Q_INVOKABLE void setSynopsisData(const QString &synopsis, const QString &characterNotes);
+    Q_INVOKABLE QStringList scriptCharacters() const;
     Q_INVOKABLE QString lastFilePath() const;
 
     // Undo / Redo
@@ -316,6 +324,7 @@ signals:
     void allSelectedChanged();
     void workspaceLayoutChanged();
     void notesChanged();
+    void synopsisChanged();
     void statusChanged();
     void focusRequested();
 
@@ -384,6 +393,8 @@ private:
     bool m_showNavigator = true;
     bool m_showCorkboard = false;
     int m_corkboardWidth = 0;
+    QString m_synopsis;
+    QString m_characterNotes;
 
     int m_focusRequestId = 0;
     int m_focusRequestBlock = 0;

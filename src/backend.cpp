@@ -869,6 +869,33 @@ void Backend::removeNote(const QString &id) {
     }
 }
 
+void Backend::setSynopsisData(const QString &synopsis, const QString &characterNotes) {
+    if (m_synopsis == synopsis && m_characterNotes == characterNotes)
+        return;
+    m_synopsis = synopsis;
+    m_characterNotes = characterNotes;
+    emit synopsisChanged();
+    saveNotesToSidecar();
+}
+
+QStringList Backend::scriptCharacters() const {
+    QStringList names;
+    QSet<QString> seen;
+    for (const auto &block : m_model.blocks()) {
+        if (block.type != Screenplay::BlockType::Character)
+            continue;
+        const QString name = Screenplay::normalizeCharacter(block.text);
+        if (name.isEmpty())
+            continue;
+        const QString key = name.toLower();
+        if (seen.contains(key))
+            continue;
+        seen.insert(key);
+        names.push_back(name);
+    }
+    return names;
+}
+
 QString Backend::notesFilePathFor(const QString &scriptPath) const {
     if (scriptPath.isEmpty())
         return {};
@@ -877,12 +904,16 @@ QString Backend::notesFilePathFor(const QString &scriptPath) const {
 
 void Backend::loadNotesForFile(const QString &scriptPath) {
     QVector<NoteCard> loaded;
+    QString loadedSynopsis;
+    QString loadedCharacterNotes;
     const QString path = notesFilePathFor(scriptPath);
     if (!path.isEmpty()) {
         QFile file(path);
         if (file.open(QIODevice::ReadOnly)) {
-            const QJsonDocument doc = QJsonDocument::fromJson(file.readAll());
-            const QJsonArray arr = doc.object().value(QStringLiteral("notes")).toArray();
+            const QJsonObject root = QJsonDocument::fromJson(file.readAll()).object();
+            loadedSynopsis = root.value(QStringLiteral("synopsis")).toString();
+            loadedCharacterNotes = root.value(QStringLiteral("characterNotes")).toString();
+            const QJsonArray arr = root.value(QStringLiteral("notes")).toArray();
             for (const QJsonValue &v : arr) {
                 const QJsonObject o = v.toObject();
                 NoteCard card;
@@ -901,7 +932,10 @@ void Backend::loadNotesForFile(const QString &scriptPath) {
         }
     }
     m_noteModel.resetNotes(loaded);
+    m_synopsis = loadedSynopsis;
+    m_characterNotes = loadedCharacterNotes;
     emit notesChanged();
+    emit synopsisChanged();
 }
 
 void Backend::saveNotesToSidecar() const {
@@ -909,7 +943,7 @@ void Backend::saveNotesToSidecar() const {
         return;
     const QString path = notesFilePathFor(m_filePath);
     const auto &notes = m_noteModel.notes();
-    if (notes.isEmpty()) {
+    if (notes.isEmpty() && m_synopsis.trimmed().isEmpty() && m_characterNotes.trimmed().isEmpty()) {
         if (QFileInfo::exists(path))
             QFile::remove(path);
         return;
@@ -927,7 +961,12 @@ void Backend::saveNotesToSidecar() const {
             {QStringLiteral("color"), n.color},
         });
     }
-    const QByteArray bytes = QJsonDocument(QJsonObject{{QStringLiteral("notes"), arr}}).toJson(QJsonDocument::Indented);
+    QJsonObject root{{QStringLiteral("notes"), arr}};
+    if (!m_synopsis.isEmpty())
+        root.insert(QStringLiteral("synopsis"), m_synopsis);
+    if (!m_characterNotes.isEmpty())
+        root.insert(QStringLiteral("characterNotes"), m_characterNotes);
+    const QByteArray bytes = QJsonDocument(root).toJson(QJsonDocument::Indented);
     QSaveFile file(path);
     file.setDirectWriteFallback(false);
     if (file.open(QIODevice::WriteOnly | QIODevice::Text) && file.write(bytes) == bytes.size())
@@ -1124,7 +1163,10 @@ void Backend::newDocument() {
     m_doc.blocks.push_back({Screenplay::BlockType::SceneHeading, QString()});
     m_model.resetBlocks(m_doc.blocks);
     m_noteModel.resetNotes({});
+    m_synopsis.clear();
+    m_characterNotes.clear();
     emit notesChanged();
+    emit synopsisChanged();
     m_filePath.clear();
     m_undoStack.clear();
     m_redoStack.clear();
