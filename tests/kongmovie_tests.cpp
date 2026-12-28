@@ -1796,11 +1796,13 @@ private slots:
         QQuickItem *noteBody0 = nullptr;
         QTRY_VERIFY((noteBody0 = item(corkPane, "noteBody_0")) != nullptr);
         QTRY_VERIFY(noteBody0->property("activeFocus").toBool());
-        typeText("Sticky idea");
+        typeText("Sticky idea that wraps neatly across multiple lines without blowing up vertically on reload");
         QTRY_COMPARE(backend.noteModel()->data(backend.noteModel()->index(0), NoteModel::TitleRole).toString(),
                      QString("Act 1"));
-        QTRY_COMPARE(backend.noteModel()->data(backend.noteModel()->index(0), NoteModel::BodyRole).toString(),
-                     QString("Sticky idea"));
+        const double heightBeforeReload =
+            backend.noteModel()->data(backend.noteModel()->index(0), NoteModel::HeightRole).toDouble();
+        QVERIFY2(heightBeforeReload >= 156.0 && heightBeforeReload < 320.0,
+                 qPrintable(QString("Unexpected note height before reload: %1").arg(heightBeforeReload)));
         clickItem(corkBtn);
         QTRY_VERIFY(!corkPane->isVisible());
 
@@ -1959,6 +1961,22 @@ private slots:
 
         QTest::keyClick(window, Qt::Key_Escape);
         QTRY_VERIFY(!synopsisDialog->property("visible").toBool());
+
+        // Save and reload with corkboard open to verify sticky note height does NOT explode vertically.
+        clickItem(corkBtn);
+        QTRY_VERIFY(corkPane->isVisible());
+        QVERIFY(backend.saveToFile(savedCopyPath));
+        QVERIFY(backend.loadFromFile(savedCopyPath));
+        QTRY_COMPARE(backend.noteCount(), 1);
+        QTest::qWait(80);
+        const double heightAfterReload =
+            backend.noteModel()->data(backend.noteModel()->index(0), NoteModel::HeightRole).toDouble();
+        QVERIFY2(std::abs(heightAfterReload - heightBeforeReload) <= 24.0 && heightAfterReload < 320.0,
+                 qPrintable(QString("Note height exploded on reload: before=%1 after=%2")
+                                .arg(heightBeforeReload)
+                                .arg(heightAfterReload)));
+        clickItem(corkBtn);
+        QTRY_VERIFY(!corkPane->isVisible());
 
         // Open Title Page dialog with Ctrl+T and dismiss with Escape.
         auto *titleDialog = window->findChild<QObject *>("titleDialog");

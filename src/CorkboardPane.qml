@@ -318,6 +318,7 @@ Rectangle {
                         required property int noteZ
 
                         property bool syncing: false
+                        property bool ready: false
 
                         x: noteX
                         y: noteY
@@ -366,17 +367,21 @@ Rectangle {
                             titleInput.text = noteTitle
                             bodyEdit.text = noteBody
                             syncing = false
-                            Qt.callLater(() => card.ensureFitsContent())
+                            Qt.callLater(() => {
+                                card.ready = true
+                                card.ensureFitsContent()
+                            })
                             if (pane.focusNextCreated)
                                 Qt.callLater(() => titleInput.forceActiveFocus())
                         }
 
                         function ensureFitsContent() {
-                            if (resizeMouse.pressed)
+                            if (resizeMouse.pressed || card.syncing || !card.ready || bodyEdit.width < 40)
                                 return
-                            // Header (24) + title row & divider (~30) + body vertical margins (18) + bottom padding
-                            const chromeH = 24 + titleInput.implicitHeight + 30
-                            const neededH = Math.ceil(chromeH + bodyEdit.implicitHeight)
+                            // Header (24) + title margins/divider (9) + body margins (15) + bottom pad (6) = 54
+                            const titleH = Math.max(16, Math.ceil(titleInput.implicitHeight))
+                            const bodyH = Math.ceil(bodyEdit.contentHeight)
+                            const neededH = Math.ceil(54 + titleH + bodyH)
                             if (neededH > card.height + 1)
                                 backend.resizeNote(card.noteId, card.width, neededH)
                         }
@@ -523,14 +528,14 @@ Rectangle {
                                 Layout.bottomMargin: 10
                                 clip: true
                                 contentWidth: width
-                                contentHeight: Math.max(height, bodyEdit.implicitHeight)
+                                contentHeight: Math.max(height, Math.ceil(bodyEdit.contentHeight))
                                 boundsBehavior: Flickable.StopAtBounds
 
                                 TextEdit {
                                     id: bodyEdit
                                     objectName: "noteBody_" + card.index
-                                    width: parent.width
-                                    height: Math.max(parent.height, implicitHeight)
+                                    width: Math.max(40, card.width - 16)
+                                    height: Math.max(parent.height, Math.ceil(contentHeight))
                                     wrapMode: TextEdit.Wrap
                                     font.pixelSize: 12
                                     color: "#1E2026"
@@ -547,7 +552,7 @@ Rectangle {
                                         if (!card.syncing && text !== card.noteBody)
                                             backend.updateNoteText(card.noteId, titleInput.text, text)
                                     }
-                                    onImplicitHeightChanged: card.ensureFitsContent()
+                                    onContentHeightChanged: card.ensureFitsContent()
 
                                     Label {
                                         anchors.left: parent.left
