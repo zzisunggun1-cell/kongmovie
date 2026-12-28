@@ -235,6 +235,7 @@ enum ParaPrId {
     ParaTitleCenter = 6,
     ParaTitleMeta = 7,
     ParaTitleContact = 8,
+    ParaKoreanPaired = 9,
 };
 
 QString buildCharPrXml(int id, int heightHwp, bool bold, bool italic, const QString &textColor) {
@@ -264,18 +265,21 @@ QString buildCharPrXml(int id, int heightHwp, bool bold, bool italic, const QStr
 }
 
 QString buildParaPrXml(int id, const QString &align, double leftPt, double rightPt, double prevPt, double nextPt,
-                       int lineSpacingPercent, int borderFillId, bool keepWithNext = false) {
+                       int lineSpacingPercent, int borderFillId, bool keepWithNext = false,
+                       double intentPt = 0.0, int tabPrId = 0) {
+    const int intent100 = ptToHwp(intentPt);
     const int left100 = ptToHwp(leftPt);
     const int right100 = ptToHwp(rightPt);
     const int prev100 = ptToHwp(prevPt);
     const int next100 = ptToHwp(nextPt);
+    const int intent200 = intent100 * 2;
     const int left200 = left100 * 2;
     const int right200 = right100 * 2;
     const int prev200 = prev100 * 2;
     const int next200 = next100 * 2;
 
     return QStringLiteral(
-               "      <hh:paraPr id=\"%1\" tabPrIDRef=\"0\" condense=\"0\" fontLineHeight=\"0\" snapToGrid=\"1\" "
+               "      <hh:paraPr id=\"%1\" tabPrIDRef=\"%14\" condense=\"0\" fontLineHeight=\"0\" snapToGrid=\"1\" "
                "suppressLineNumbers=\"0\" checked=\"0\">\n"
                "        <hh:align horizontal=\"%2\" vertical=\"BASELINE\"/>\n"
                "        <hh:heading type=\"NONE\" idRef=\"0\" level=\"0\"/>\n"
@@ -285,7 +289,7 @@ QString buildParaPrXml(int id, const QString &align, double leftPt, double right
                "        <hp:switch>\n"
                "          <hp:case hp:required-namespace=\"http://www.hancom.co.kr/hwpml/2016/HwpUnitChar\">\n"
                "            <hh:margin>\n"
-               "              <hc:intent value=\"0\" unit=\"HWPUNIT\"/>\n"
+               "              <hc:intent value=\"%15\" unit=\"HWPUNIT\"/>\n"
                "              <hc:left value=\"%4\" unit=\"HWPUNIT\"/>\n"
                "              <hc:right value=\"%5\" unit=\"HWPUNIT\"/>\n"
                "              <hc:prev value=\"%6\" unit=\"HWPUNIT\"/>\n"
@@ -295,7 +299,7 @@ QString buildParaPrXml(int id, const QString &align, double leftPt, double right
                "          </hp:case>\n"
                "          <hp:default>\n"
                "            <hh:margin>\n"
-               "              <hc:intent value=\"0\" unit=\"HWPUNIT\"/>\n"
+               "              <hc:intent value=\"%16\" unit=\"HWPUNIT\"/>\n"
                "              <hc:left value=\"%9\" unit=\"HWPUNIT\"/>\n"
                "              <hc:right value=\"%10\" unit=\"HWPUNIT\"/>\n"
                "              <hc:prev value=\"%11\" unit=\"HWPUNIT\"/>\n"
@@ -319,7 +323,10 @@ QString buildParaPrXml(int id, const QString &align, double leftPt, double right
         .arg(right200)
         .arg(prev200)
         .arg(next200)
-        .arg(borderFillId);
+        .arg(borderFillId)
+        .arg(tabPrId)
+        .arg(intent100)
+        .arg(intent200);
 }
 
 QString buildHeaderXml(const Screenplay::Document &doc, double baseFontPt) {
@@ -424,19 +431,33 @@ QString buildHeaderXml(const Screenplay::Document &doc, double baseFontPt) {
     xml += buildCharPrXml(CharTitleMain, ptToHwp(24.0), true, false, QStringLiteral("#000000"));
     xml += buildCharPrXml(CharTitleMeta, ptToHwp(11.0), false, false, QStringLiteral("#333333"));
 
+    const int koreanDlgTab100 = ptToHwp(dlgBox.leftPt);
+    const int koreanDlgTab200 = koreanDlgTab100 * 2;
     xml += QStringLiteral(
-        "    </hh:charProperties>\n"
-        "    <hh:tabProperties itemCnt=\"1\">\n"
-        "      <hh:tabPr id=\"0\" autoTabLeft=\"0\" autoTabRight=\"0\"/>\n"
-        "    </hh:tabProperties>\n"
-        "    <hh:numberings itemCnt=\"1\">\n"
-        "      <hh:numbering id=\"1\" start=\"0\">\n"
-        "        <hh:paraHead start=\"1\" level=\"1\" align=\"LEFT\" useInstWidth=\"1\" autoIndent=\"1\" "
-        "widthAdjust=\"0\" textOffsetType=\"PERCENT\" textOffset=\"50\" numFormat=\"DIGIT\" charPrIDRef=\"4294967295\" "
-        "checkable=\"0\">^1.</hh:paraHead>\n"
-        "      </hh:numbering>\n"
-        "    </hh:numberings>\n"
-        "    <hh:paraProperties itemCnt=\"9\">\n");
+               "    </hh:charProperties>\n"
+               "    <hh:tabProperties itemCnt=\"2\">\n"
+               "      <hh:tabPr id=\"0\" autoTabLeft=\"0\" autoTabRight=\"0\"/>\n"
+               "      <hh:tabPr id=\"1\" autoTabLeft=\"0\" autoTabRight=\"0\">\n"
+               "        <hp:switch>\n"
+               "          <hp:case hp:required-namespace=\"http://www.hancom.co.kr/hwpml/2016/HwpUnitChar\">\n"
+               "            <hh:tabItem pos=\"%1\" type=\"LEFT\" leader=\"NONE\" unit=\"HWPUNIT\"/>\n"
+               "          </hp:case>\n"
+               "          <hp:default>\n"
+               "            <hh:tabItem pos=\"%2\" type=\"LEFT\" leader=\"NONE\"/>\n"
+               "          </hp:default>\n"
+               "        </hp:switch>\n"
+               "      </hh:tabPr>\n"
+               "    </hh:tabProperties>\n"
+               "    <hh:numberings itemCnt=\"1\">\n"
+               "      <hh:numbering id=\"1\" start=\"0\">\n"
+               "        <hh:paraHead start=\"1\" level=\"1\" align=\"LEFT\" useInstWidth=\"1\" autoIndent=\"1\" "
+               "widthAdjust=\"0\" textOffsetType=\"PERCENT\" textOffset=\"50\" numFormat=\"DIGIT\" charPrIDRef=\"4294967295\" "
+               "checkable=\"0\">^1.</hh:paraHead>\n"
+               "      </hh:numbering>\n"
+               "    </hh:numberings>\n"
+               "    <hh:paraProperties itemCnt=\"10\">\n")
+               .arg(koreanDlgTab100)
+               .arg(koreanDlgTab200);
 
     auto rightMargin = [&](const ScreenplayPrinter::BlockBox &b) {
         return std::max(0.0, bodyW - (b.leftPt + b.widthPt));
@@ -461,6 +482,8 @@ QString buildHeaderXml(const Screenplay::Document &doc, double baseFontPt) {
     xml += buildParaPrXml(ParaTitleCenter, QStringLiteral("CENTER"), 0.0, 0.0, 180.0, 16.0, 150, 2, false);
     xml += buildParaPrXml(ParaTitleMeta, QStringLiteral("CENTER"), 0.0, 0.0, 8.0, 0.0, 150, 2, false);
     xml += buildParaPrXml(ParaTitleContact, QStringLiteral("LEFT"), 0.0, 0.0, 140.0, 0.0, 145, 2, false);
+    xml += buildParaPrXml(ParaKoreanPaired, QStringLiteral("LEFT"), dlgBox.leftPt, rightMargin(dlgBox),
+                          8.0, 0.0, linePct(dlgBox.lineHeight), 2, false, -dlgBox.leftPt, 1);
 
     xml += QStringLiteral(
         "    </hh:paraProperties>\n"
@@ -611,15 +634,117 @@ QString buildSection0Xml(const Screenplay::Document &doc, ScreenplayPrinter::Pag
         needBodyPageBreak = !firstPara;
     }
 
+    const int koreanDlgTabW = ptToHwp(ScreenplayPrinter::blockBoxFor(
+                                          doc.format, Screenplay::BlockType::Dialogue,
+                                          ScreenplayPrinter::defaultFontPtFor(doc.format))
+                                          .leftPt);
+
+    struct InlineRun {
+        int charPrId = CharBody;
+        QString text;
+        bool trailingTab = false;
+    };
+
+    auto appendRichParagraph = [&](int paraPrId, const QVector<InlineRun> &runs, bool pageBreak = false) {
+        const bool isFirstOverall = firstPara;
+        firstPara = false;
+        const bool brk = pageBreak && !isFirstOverall;
+
+        xml += QStringLiteral("  <hp:p id=\"%1\" paraPrIDRef=\"%2\" styleIDRef=\"0\" pageBreak=\"%3\" "
+                              "columnBreak=\"0\" merged=\"0\">\n")
+                   .arg(paraId++)
+                   .arg(paraPrId)
+                   .arg(brk ? 1 : 0);
+
+        QString previewLine;
+        for (int ri = 0; ri < runs.size(); ++ri) {
+            const auto &r = runs[ri];
+            xml += QStringLiteral("    <hp:run charPrIDRef=\"%1\">\n").arg(r.charPrId);
+            if (isFirstOverall && ri == 0)
+                xml += secPrXml;
+            if (r.trailingTab) {
+                xml += QStringLiteral("      <hp:t>%1<hp:tab width=\"%2\" leader=\"0\" type=\"0\"/></hp:t>\n")
+                           .arg(xmlEscape(r.text))
+                           .arg(koreanDlgTabW);
+                previewLine += r.text + QStringLiteral("  ");
+            } else {
+                xml += QStringLiteral("      <hp:t>%1</hp:t>\n").arg(xmlEscape(r.text));
+                previewLine += r.text;
+            }
+            xml += QStringLiteral("    </hp:run>\n");
+        }
+        xml += QStringLiteral("  </hp:p>\n");
+        if (!previewLine.trimmed().isEmpty())
+            previewLines << previewLine;
+    };
+
+    auto normalizeParen = [](const QString &raw) {
+        QString p = raw.trimmed();
+        if (p.isEmpty())
+            return p;
+        if (!p.startsWith('('))
+            p.prepend('(');
+        if (!p.endsWith(')'))
+            p.append(')');
+        return p;
+    };
+
     int sceneNum = 0;
     bool bodyEmitted = false;
-    for (const auto &block : doc.blocks) {
+    const auto &blocks = doc.blocks;
+    for (int i = 0; i < blocks.size(); ++i) {
+        const auto &block = blocks[i];
         const QString trimmed = block.text.trimmed();
         if (trimmed.isEmpty())
             continue;
 
         const bool brk = needBodyPageBreak && !bodyEmitted;
         bodyEmitted = true;
+
+        // Match Korean PDF layout 1:1: Character in the left column (tab stop at
+        // 104pt with hanging indent), followed inline by optional italic
+        // parenthetical + space + dialogue on the very same line.
+        if (korean && block.type == Screenplay::BlockType::Character) {
+            QString parenBody;
+            QString dlgBody;
+            int j = i + 1;
+            while (j < blocks.size()) {
+                const auto nextType = blocks[j].type;
+                if (nextType == Screenplay::BlockType::Parenthetical) {
+                    const QString p = normalizeParen(blocks[j].text);
+                    if (!p.isEmpty())
+                        parenBody += parenBody.isEmpty() ? p : QStringLiteral(" ") + p;
+                    ++j;
+                } else if (nextType == Screenplay::BlockType::Dialogue) {
+                    const QString d = blocks[j].text.trimmed();
+                    if (!d.isEmpty())
+                        dlgBody = d;
+                    ++j;
+                    break;
+                } else {
+                    break;
+                }
+            }
+            if (j > i + 1) {
+                const QStringList dlgLines = dlgBody.isEmpty() ? QStringList{} : dlgBody.split('\n');
+                QVector<InlineRun> firstLineRuns;
+                firstLineRuns.push_back({CharCharacter, trimmed, true});
+                if (!parenBody.isEmpty()) {
+                    firstLineRuns.push_back({CharParen, parenBody, false});
+                    if (!dlgLines.isEmpty() && !dlgLines.first().isEmpty())
+                        firstLineRuns.push_back({CharBody, QStringLiteral(" ") + dlgLines.first(), false});
+                } else if (!dlgLines.isEmpty()) {
+                    firstLineRuns.push_back({CharBody, dlgLines.first(), false});
+                }
+                appendRichParagraph(ParaKoreanPaired, firstLineRuns, brk);
+
+                for (int li = 1; li < dlgLines.size(); ++li)
+                    appendParagraph(ParaDialogue, CharBody, dlgLines[li], false);
+
+                i = j - 1;
+                continue;
+            }
+        }
 
         switch (block.type) {
         case Screenplay::BlockType::SceneHeading: {
@@ -637,12 +762,7 @@ QString buildSection0Xml(const Screenplay::Document &doc, ScreenplayPrinter::Pag
             appendParagraph(ParaCharacter, CharCharacter, korean ? trimmed : trimmed.toUpper(), brk);
             break;
         case Screenplay::BlockType::Parenthetical: {
-            QString p = trimmed;
-            if (!p.startsWith('('))
-                p.prepend('(');
-            if (!p.endsWith(')'))
-                p.append(')');
-            appendParagraph(ParaParen, CharParen, p, brk);
+            appendParagraph(ParaParen, CharParen, normalizeParen(trimmed), brk);
             break;
         }
         case Screenplay::BlockType::Dialogue:

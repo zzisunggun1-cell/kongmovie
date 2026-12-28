@@ -1088,6 +1088,24 @@ private slots:
         QVERIFY(bytes.contains("Contents/content.hpf"));
         QVERIFY(bytes.contains("version.xml"));
 
+        // Verify Korean HWPX pairs Character + inline Parenthetical + Dialogue in
+        // a single hanging-indent paragraph with tab stop (matching Korean PDF 1:1).
+        QProcess unzipCheck;
+        unzipCheck.start("python3", {"-c",
+                                     "import sys, zipfile, xml.etree.ElementTree as ET\n"
+                                     "with zipfile.ZipFile(sys.argv[1]) as z:\n"
+                                     "  assert z.testzip() is None\n"
+                                     "  hdr = z.read('Contents/header.xml').decode('utf-8')\n"
+                                     "  sec = z.read('Contents/section0.xml').decode('utf-8')\n"
+                                     "  ET.fromstring(hdr); ET.fromstring(sec)\n"
+                                     "  assert 'tabPr id=\"1\"' in hdr and 'value=\"-10400\"' in hdr\n"
+                                     "  assert 'paraPrIDRef=\"9\"' in sec\n"
+                                     "  p = sec.split('paraPrIDRef=\"9\"')[1].split('</hp:p>')[0]\n"
+                                     "  assert '민수<hp:tab' in p and '(낮게)' in p and '이제 출발해요.' in p\n",
+                                     koHwpxPath});
+        QVERIFY(unzipCheck.waitForFinished(5000));
+        QCOMPARE(unzipCheck.exitCode(), 0);
+
         // Hollywood format export also succeeds via dialog picker & appends .hwpx.
         backend.setFormat(static_cast<int>(Screenplay::FormatStyle::Hollywood));
         picker.nextPath = dir.filePath("hollywood_out");
