@@ -343,18 +343,19 @@ QString buildHeaderXml(const Screenplay::Document &doc, double baseFontPt) {
     const auto dlgBox = ScreenplayPrinter::blockBoxFor(doc.format, Screenplay::BlockType::Dialogue, bodyPt);
     const auto transBox = ScreenplayPrinter::blockBoxFor(doc.format, Screenplay::BlockType::Transition, bodyPt);
 
-    const QString hangulFont = korean ? QStringLiteral("함초롬돋움") : QStringLiteral("함초롬돋움");
-    const QString latinFont = korean ? QStringLiteral("함초롬돋움") : QStringLiteral("Courier New");
+    const QString hangulFont = korean ? QStringLiteral("함초롬바탕") : QStringLiteral("함초롬돋움");
+    const QString latinFont = korean ? QStringLiteral("함초롬바탕") : QStringLiteral("Courier New");
+    const QString familyType = korean ? QStringLiteral("FCAT_MYUNGJO") : QStringLiteral("FCAT_GOTHIC");
 
     auto fontFaceGroup = [&](const QString &lang, const QString &face) {
         return QStringLiteral(
                    "      <hh:fontface lang=\"%1\" fontCnt=\"1\">\n"
                    "        <hh:font id=\"0\" face=\"%2\" type=\"TTF\" isEmbedded=\"0\">\n"
-                   "          <hh:typeInfo familyType=\"FCAT_GOTHIC\" weight=\"6\" proportion=\"4\" contrast=\"0\" "
+                   "          <hh:typeInfo familyType=\"%3\" weight=\"6\" proportion=\"4\" contrast=\"0\" "
                    "strokeVariation=\"1\" armStyle=\"1\" letterform=\"1\" midline=\"1\" xHeight=\"1\"/>\n"
                    "        </hh:font>\n"
                    "      </hh:fontface>\n")
-            .arg(lang, xmlEscape(face));
+            .arg(lang, xmlEscape(face), familyType);
     };
 
     QString xml = QStringLiteral(
@@ -462,7 +463,9 @@ QString buildHeaderXml(const Screenplay::Document &doc, double baseFontPt) {
     auto rightMargin = [&](const ScreenplayPrinter::BlockBox &b) {
         return std::max(0.0, bodyW - (b.leftPt + b.widthPt));
     };
-    auto linePct = [](double factor) {
+    auto linePct = [korean](double factor) {
+        if (korean)
+            return 160;
         return std::clamp(static_cast<int>(std::llround(factor * 100.0)), 110, 220);
     };
 
@@ -479,9 +482,10 @@ QString buildHeaderXml(const Screenplay::Document &doc, double baseFontPt) {
                           korean ? 2.0 : 0.0, 0.0, linePct(dlgBox.lineHeight), 2, false);
     xml += buildParaPrXml(ParaTransition, QStringLiteral("RIGHT"), transBox.leftPt, rightMargin(transBox),
                           transBox.spaceBeforePt, 0.0, linePct(transBox.lineHeight), 2, false);
-    xml += buildParaPrXml(ParaTitleCenter, QStringLiteral("CENTER"), 0.0, 0.0, 180.0, 16.0, 150, 2, false);
-    xml += buildParaPrXml(ParaTitleMeta, QStringLiteral("CENTER"), 0.0, 0.0, 8.0, 0.0, 150, 2, false);
-    xml += buildParaPrXml(ParaTitleContact, QStringLiteral("LEFT"), 0.0, 0.0, 140.0, 0.0, 145, 2, false);
+    const int titleLinePct = korean ? 160 : 150;
+    xml += buildParaPrXml(ParaTitleCenter, QStringLiteral("CENTER"), 0.0, 0.0, 180.0, 16.0, titleLinePct, 2, false);
+    xml += buildParaPrXml(ParaTitleMeta, QStringLiteral("CENTER"), 0.0, 0.0, 8.0, 0.0, titleLinePct, 2, false);
+    xml += buildParaPrXml(ParaTitleContact, QStringLiteral("LEFT"), 0.0, 0.0, 140.0, 0.0, korean ? 160 : 145, 2, false);
     // In Hancom HWPX, negative `intent` (내어쓰기) indents lines 2+ from `left`,
     // while keeping line 1 at `left`. Use left=0 + intent=-104pt so Character
     // sits flush left at 0pt and wrapped dialogue lines align cleanly at 104pt.
