@@ -31,6 +31,41 @@ ApplicationWindow {
 
     readonly property bool modalOpen: helpPopup.opened || titleDialog.opened || synopsisDialog.opened || unsavedDialog.opened || pageNumberPopup.opened || themeModePopup.opened || spellCheckPopup.opened
 
+    component PopupFrame: Rectangle {
+        color: theme.background
+        border.color: theme.light ? Qt.rgba(0, 0, 0, 0.22) : Qt.rgba(1, 1, 1, 0.14)
+        border.width: 1
+        radius: theme.radius
+
+        Rectangle {
+            anchors.fill: parent
+            anchors.margins: -12
+            anchors.topMargin: -9
+            anchors.bottomMargin: -15
+            radius: parent.radius + 10
+            color: theme.light ? Qt.rgba(0, 0, 0, 0.045) : Qt.rgba(0, 0, 0, 0.14)
+            z: -3
+        }
+        Rectangle {
+            anchors.fill: parent
+            anchors.margins: -6
+            anchors.topMargin: -4
+            anchors.bottomMargin: -8
+            radius: parent.radius + 5
+            color: theme.light ? Qt.rgba(0, 0, 0, 0.08) : Qt.rgba(0, 0, 0, 0.24)
+            z: -2
+        }
+        Rectangle {
+            anchors.fill: parent
+            anchors.margins: -2
+            anchors.topMargin: -1
+            anchors.bottomMargin: -3
+            radius: parent.radius + 2
+            color: theme.light ? Qt.rgba(0, 0, 0, 0.13) : Qt.rgba(0, 0, 0, 0.38)
+            z: -1
+        }
+    }
+
     function goToPreviewPage(pageIdx, instant) {
         const count = Math.max(1, backend.previewPageCount)
         const target = Math.max(0, Math.min(count - 1, pageIdx))
@@ -302,11 +337,7 @@ ApplicationWindow {
                             padding: 6
                             focus: true
                             closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
-                            background: Rectangle {
-                                color: theme.background
-                                border.color: win.dividerColor
-                                radius: theme.radius
-                            }
+                            background: PopupFrame {}
 
                             ColumnLayout {
                                 spacing: 2
@@ -590,11 +621,7 @@ ApplicationWindow {
                             padding: 14
                             focus: true
                             closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
-                            background: Rectangle {
-                                color: theme.background
-                                border.color: win.dividerColor
-                                radius: theme.radius
-                            }
+                            background: PopupFrame {}
 
                             ColumnLayout {
                                 spacing: 10
@@ -1479,11 +1506,7 @@ ApplicationWindow {
                             padding: 14
                             focus: true
                             closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
-                            background: Rectangle {
-                                color: theme.background
-                                border.color: win.dividerColor
-                                radius: theme.radius
-                            }
+                            background: PopupFrame {}
 
                             ColumnLayout {
                                 spacing: 10
@@ -1606,11 +1629,7 @@ ApplicationWindow {
         dim: false
         focus: true
         padding: 24
-        background: Rectangle {
-            color: theme.background
-            border.color: win.dividerColor
-            radius: theme.radius
-        }
+        background: PopupFrame {}
 
         ColumnLayout {
             spacing: 10
@@ -1686,11 +1705,7 @@ ApplicationWindow {
             id: charProfileModel
         }
 
-        background: Rectangle {
-            color: theme.background
-            border.color: win.dividerColor
-            radius: theme.radius
-        }
+        background: PopupFrame {}
 
         onOpened: {
             synopsisArea.text = backend.synopsis
@@ -2291,11 +2306,7 @@ ApplicationWindow {
         title: qsTr("Title Page")
         standardButtons: Dialog.Ok | Dialog.Cancel
         Material.roundedScale: theme.radius
-        background: Rectangle {
-            color: theme.background
-            border.color: win.dividerColor
-            radius: theme.radius
-        }
+        background: PopupFrame {}
 
         onOpened: {
             titleField.text = backend.scriptTitle
@@ -2353,11 +2364,7 @@ ApplicationWindow {
         title: qsTr("Unsaved changes")
         standardButtons: Dialog.Save | Dialog.Discard | Dialog.Cancel
         Material.roundedScale: theme.radius
-        background: Rectangle {
-            color: theme.background
-            border.color: win.dividerColor
-            radius: theme.radius
-        }
+        background: PopupFrame {}
 
         onAccepted: {
             backend.saveWithDialog()

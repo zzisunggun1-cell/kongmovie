@@ -548,8 +548,28 @@ Item {
                     closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
                     background: Rectangle {
                         color: row.popupBg
-                        border.color: row.subtleBorder
+                        border.color: theme.light ? Qt.rgba(0, 0, 0, 0.22) : Qt.rgba(1, 1, 1, 0.14)
+                        border.width: 1
                         radius: Math.min(4, theme.radius)
+
+                        Rectangle {
+                            anchors.fill: parent
+                            anchors.margins: -8
+                            anchors.topMargin: -6
+                            anchors.bottomMargin: -10
+                            radius: parent.radius + 7
+                            color: theme.light ? Qt.rgba(0, 0, 0, 0.05) : Qt.rgba(0, 0, 0, 0.16)
+                            z: -2
+                        }
+                        Rectangle {
+                            anchors.fill: parent
+                            anchors.margins: -3
+                            anchors.topMargin: -2
+                            anchors.bottomMargin: -4
+                            radius: parent.radius + 3
+                            color: theme.light ? Qt.rgba(0, 0, 0, 0.12) : Qt.rgba(0, 0, 0, 0.34)
+                            z: -1
+                        }
                     }
 
                     Column {
