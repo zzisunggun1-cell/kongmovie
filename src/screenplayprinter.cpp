@@ -275,7 +275,6 @@ PageMetrics pageMetricsFor(Screenplay::FormatStyle format) {
 
 BlockBox blockBoxFor(Screenplay::FormatStyle format, Screenplay::BlockType type, double baseFontPt) {
     const double bodyPt = std::clamp(baseFontPt > 0.0 ? baseFontPt : defaultFontPtFor(format), 7.0, 18.0);
-    const double headingPt = bodyPt + 0.5;
     const double parenPt = std::max(6.5, bodyPt - 0.5);
     const PageMetrics m = pageMetricsFor(format);
     const double bodyW = m.bodyWidthPt();
@@ -288,7 +287,7 @@ BlockBox blockBoxFor(Screenplay::FormatStyle format, Screenplay::BlockType type,
         case Screenplay::BlockType::SceneHeading:
             box.leftPt = 0.0;
             box.widthPt = bodyW;
-            box.fontPt = headingPt;
+            box.fontPt = bodyPt;
             box.lineHeight = 1.45;
             box.spaceBeforePt = 20.0;
             box.bold = true;

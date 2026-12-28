@@ -1099,6 +1099,7 @@ private slots:
                                      "  sec = z.read('Contents/section0.xml').decode('utf-8')\n"
                                      "  ET.fromstring(hdr); ET.fromstring(sec)\n"
                                      "  assert 'face=\"함초롬바탕\"' in hdr and 'face=\"함초롬돋움\"' in hdr\n"
+                                     "  assert 'charPr id=\"1\" height=\"1000\"' in hdr\n"
                                      "  c5 = hdr.split('charPr id=\"5\"')[1].split('</hh:charPr>')[0]\n"
                                      "  assert 'hangul=\"1\"' in c5\n"
                                      "  assert 'tabPr id=\"1\"' in hdr and 'value=\"-10400\"' in hdr\n"
