@@ -93,6 +93,8 @@ public:
     bool setNoteColor(const QString &id, const QString &color);
     bool bringToFront(const QString &id);
     bool removeNote(const QString &id);
+    double maxRight() const;
+    double maxBottom() const;
 
 private:
     int indexOf(const QString &id) const;
@@ -109,6 +111,8 @@ class Backend : public QObject {
     Q_PROPERTY(BlockModel *blockModel READ blockModel CONSTANT)
     Q_PROPERTY(NoteModel *noteModel READ noteModel CONSTANT)
     Q_PROPERTY(int noteCount READ noteCount NOTIFY notesChanged)
+    Q_PROPERTY(double notesMaxRight READ notesMaxRight NOTIFY notesChanged)
+    Q_PROPERTY(double notesMaxBottom READ notesMaxBottom NOTIFY notesChanged)
     Q_PROPERTY(QVariantList scenes READ scenes NOTIFY scenesChanged)
     Q_PROPERTY(int activeBlock READ activeBlock WRITE setActiveBlock NOTIFY activeBlockChanged)
     Q_PROPERTY(int activeBlockType READ activeBlockType NOTIFY activeBlockChanged)
@@ -174,6 +178,8 @@ public:
     BlockModel *blockModel() { return &m_model; }
     NoteModel *noteModel() { return &m_noteModel; }
     int noteCount() const { return m_noteModel.rowCount(); }
+    double notesMaxRight() const { return m_noteModel.maxRight(); }
+    double notesMaxBottom() const { return m_noteModel.maxBottom(); }
     QVariantList scenes() const { return m_scenes; }
     int activeBlock() const { return m_activeBlock; }
     void setActiveBlock(int index);

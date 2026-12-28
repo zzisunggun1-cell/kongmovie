@@ -423,14 +423,62 @@ bool NoteModel::resizeNote(const QString &id, double width, double height) {
     if (row < 0)
         return false;
     const double nw = std::clamp(width, 150.0, 540.0);
-    const double nh = std::clamp(height, 110.0, 440.0);
+    const double nh = std::clamp(height, 110.0, 2000.0);
     if (std::abs(m_notes[row].width - nw) < 0.5 && std::abs(m_notes[row].height - nh) < 0.5)
         return false;
+
+    const double oldH = m_notes[row].height;
     m_notes[row].width = nw;
     m_notes[row].height = nh;
     const QModelIndex idx = index(row);
     emit dataChanged(idx, idx, {WidthRole, HeightRole});
+
+    // When a note grows taller, cascade-push any lower notes in overlapping
+    // columns downward so cards never collide.
+    if (nh > oldH + 0.5) {
+        constexpr double kGap = 16.0;
+        QVector<int> queue{row};
+        QVector<bool> moved(m_notes.size(), false);
+        while (!queue.isEmpty()) {
+            const int cur = queue.takeFirst();
+            const NoteCard &a = m_notes[cur];
+            const double minBelowY = a.y + a.height + kGap;
+            for (int i = 0; i < m_notes.size(); ++i) {
+                if (i == cur)
+                    continue;
+                NoteCard &b = m_notes[i];
+                const bool overlapX = b.x < (a.x + a.width + kGap - 1.0)
+                                      && (b.x + b.width + kGap - 1.0) > a.x;
+                if (overlapX && b.y >= a.y && b.y < minBelowY) {
+                    b.y = minBelowY;
+                    moved[i] = true;
+                    queue.push_back(i);
+                }
+            }
+        }
+        for (int i = 0; i < moved.size(); ++i) {
+            if (moved[i]) {
+                const QModelIndex mi = index(i);
+                emit dataChanged(mi, mi, {YRole});
+            }
+        }
+    }
+
     return true;
+}
+
+double NoteModel::maxRight() const {
+    double r = 0.0;
+    for (const NoteCard &n : m_notes)
+        r = std::max(r, n.x + n.width);
+    return r;
+}
+
+double NoteModel::maxBottom() const {
+    double b = 0.0;
+    for (const NoteCard &n : m_notes)
+        b = std::max(b, n.y + n.height);
+    return b;
 }
 
 bool NoteModel::setNoteColor(const QString &id, const QString &color) {
@@ -792,13 +840,17 @@ void Backend::updateNoteText(const QString &id, const QString &title, const QStr
 }
 
 void Backend::moveNote(const QString &id, double x, double y) {
-    if (m_noteModel.moveNote(id, x, y))
+    if (m_noteModel.moveNote(id, x, y)) {
+        emit notesChanged();
         saveNotesToSidecar();
+    }
 }
 
 void Backend::resizeNote(const QString &id, double width, double height) {
-    if (m_noteModel.resizeNote(id, width, height))
+    if (m_noteModel.resizeNote(id, width, height)) {
+        emit notesChanged();
         saveNotesToSidecar();
+    }
 }
 
 void Backend::setNoteColor(const QString &id, const QString &color) {
@@ -840,7 +892,7 @@ void Backend::loadNotesForFile(const QString &scriptPath) {
                 card.x = std::max(8.0, o.value(QStringLiteral("x")).toDouble(24.0));
                 card.y = std::max(8.0, o.value(QStringLiteral("y")).toDouble(24.0));
                 card.width = std::clamp(o.value(QStringLiteral("width")).toDouble(200.0), 150.0, 540.0);
-                card.height = std::clamp(o.value(QStringLiteral("height")).toDouble(156.0), 110.0, 440.0);
+                card.height = std::clamp(o.value(QStringLiteral("height")).toDouble(156.0), 110.0, 2000.0);
                 card.title = o.value(QStringLiteral("title")).toString();
                 card.body = o.value(QStringLiteral("body")).toString();
                 card.color = o.value(QStringLiteral("color")).toString(QStringLiteral("#FFF3A8"));

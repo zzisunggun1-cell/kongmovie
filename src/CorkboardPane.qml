@@ -122,24 +122,8 @@ Rectangle {
             boundsBehavior: Flickable.StopAtBounds
             interactive: false
 
-            readonly property real maxNoteRight: {
-                let r = 0
-                for (let i = 0; i < noteRepeater.count; ++i) {
-                    const c = noteRepeater.itemAt(i)
-                    if (c) r = Math.max(r, c.x + c.width + 240)
-                }
-                return r
-            }
-            readonly property real maxNoteBottom: {
-                let b = 0
-                for (let i = 0; i < noteRepeater.count; ++i) {
-                    const c = noteRepeater.itemAt(i)
-                    if (c) b = Math.max(b, c.y + c.height + 240)
-                }
-                return b
-            }
-            contentWidth: Math.max(width, 960, maxNoteRight)
-            contentHeight: Math.max(height, 1200, maxNoteBottom)
+            contentWidth: Math.max(width, 960, backend.notesMaxRight + 240)
+            contentHeight: Math.max(height, 1200, backend.notesMaxBottom + 240)
 
             ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
             ScrollBar.horizontal: ScrollBar { policy: ScrollBar.AsNeeded }
@@ -283,8 +267,19 @@ Rectangle {
                             titleInput.text = noteTitle
                             bodyEdit.text = noteBody
                             syncing = false
+                            Qt.callLater(() => card.ensureFitsContent())
                             if (pane.focusNextCreated)
                                 Qt.callLater(() => titleInput.forceActiveFocus())
+                        }
+
+                        function ensureFitsContent() {
+                            if (resizeMouse.pressed)
+                                return
+                            // Header (24) + title row & divider (~30) + body vertical margins (18) + bottom padding
+                            const chromeH = 24 + titleInput.implicitHeight + 30
+                            const neededH = Math.ceil(chromeH + bodyEdit.implicitHeight)
+                            if (neededH > card.height + 1)
+                                backend.resizeNote(card.noteId, card.width, neededH)
                         }
 
                         ColumnLayout {
@@ -453,6 +448,7 @@ Rectangle {
                                         if (!card.syncing && text !== card.noteBody)
                                             backend.updateNoteText(card.noteId, titleInput.text, text)
                                     }
+                                    onImplicitHeightChanged: card.ensureFitsContent()
 
                                     Label {
                                         anchors.left: parent.left
@@ -512,7 +508,7 @@ Rectangle {
                                         return
                                     const pt = mapToItem(canvasRoot, mouse.x, mouse.y)
                                     card.width = Math.max(150, Math.min(540, startW + (pt.x - startX)))
-                                    card.height = Math.max(110, Math.min(440, startH + (pt.y - startY)))
+                                    card.height = Math.max(110, Math.min(2000, startH + (pt.y - startY)))
                                 }
                                 onReleased: backend.resizeNote(card.noteId, card.width, card.height)
                             }

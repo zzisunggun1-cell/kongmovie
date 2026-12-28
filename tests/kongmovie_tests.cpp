@@ -1200,6 +1200,19 @@ private slots:
             for (int b = a + 1; b < rects.size(); ++b)
                 QVERIFY(!rects[a].intersects(rects[b]));
 
+        // Growing Note 0 taller automatically pushes lower notes in the same column
+        // downward while leaving adjacent columns untouched.
+        const QString id0 = reloaded.noteModel()->data(reloaded.noteModel()->index(0), NoteModel::IdRole).toString();
+        const QString id4 = reloaded.addNote(r1.center().x(), r1.bottom() + 40.0); // 3rd note in column 1
+        Q_UNUSED(id4);
+        const double col2YBefore = noteRect(2).y();
+        reloaded.resizeNote(id0, 200.0, 260.0);
+        const QRectF g0 = noteRect(0), g1 = noteRect(1), g2 = noteRect(2), g4 = noteRect(4);
+        QCOMPARE(g0.height(), 260.0);
+        QVERIFY(g1.y() >= g0.bottom() + 15.0);
+        QVERIFY(g4.y() >= g1.bottom() + 15.0);
+        QCOMPARE(g2.y(), col2YBefore); // Column 2 stays put.
+
         // Workspace layout (sidebar & corkboard open state + split width) persists across launches.
         QCOMPARE(backend.showNavigator(), true);
         QCOMPARE(backend.showCorkboard(), false);
