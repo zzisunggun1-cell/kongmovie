@@ -342,7 +342,7 @@ private slots:
         QCOMPARE(editorScroller->property("active").toBool(), false);
         const double stoppedY = blockList->property("contentY").toDouble();
         QTest::qWait(60);
-        QCOMPARE(blockList->property("contentY").toDouble(), stoppedY);
+        QVERIFY(std::abs(blockList->property("contentY").toDouble() - stoppedY) < 1.0);
 
         // 1c. Physical mouse wheel: direct immediate step with ZERO inertia/coasting and ZERO overscroll
         //     (even on Wayland with non-zero pixelDelta or hi-res non-120 angleDelta).

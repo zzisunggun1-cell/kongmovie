@@ -93,6 +93,25 @@ void drawWrappedText(QPainter *painter, const QString &text, const QFont &font, 
     painter->restore();
 }
 
+double firstLineAscent(const QString &text, const QFont &font, QPaintDevice *device, double maxWidth) {
+    const QString firstPara = text.section('\n', 0, 0);
+    if (firstPara.isEmpty())
+        return QFontMetricsF(font, device).ascent();
+    QTextOption option;
+    option.setWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
+    QTextLayout layout(firstPara, font, device);
+    layout.setTextOption(option);
+    layout.beginLayout();
+    QTextLine line = layout.createLine();
+    double asc = QFontMetricsF(font, device).ascent();
+    if (line.isValid()) {
+        line.setLineWidth(std::max(1.0, maxWidth));
+        asc = line.ascent();
+    }
+    layout.endLayout();
+    return asc;
+}
+
 QString normalizeParen(const QString &raw) {
     QString p = raw.trimmed();
     if (p.isEmpty())
@@ -761,14 +780,23 @@ void paintPage(QPainter *painter, const PaginatedScript &script, int pageIndex,
                         box.lineHeight, color, box.align);
         if (script.format == Screenplay::FormatStyle::Hollywood
             && item.type == Screenplay::BlockType::SceneHeading && item.sceneNumber > 0) {
-            // Standard Final Draft shooting-script scene numbers in left & right margins.
+            // Standard Final Draft shooting-script scene numbers in left & right margins,
+            // baseline-aligned to the heading's first line (works for both Latin and CJK headings).
             const QString numStr = QString::number(item.sceneNumber);
+            const QFont headingFont = resolveFont(script.format, box.fontPt, box.bold, box.italic);
             const QFont numFont = resolveFont(script.format, box.fontPt, true);
+            const QFont drawHeadingFont = fontForDevice(headingFont, painter->device());
+            const QFont drawNumFont = fontForDevice(numFont, painter->device());
+            const double headingAsc = firstLineAscent(item.text, drawHeadingFont, painter->device(), box.widthPt);
+            const double numAsc = firstLineAscent(numStr, drawNumFont, painter->device(), 60.0);
+            const double alignedY = item.y + (headingAsc - numAsc);
+
+            // Give generous 32 pt separation on the left margin and clean right margin alignment.
             drawWrappedText(painter, numStr, numFont,
-                            QRectF(24.0, item.y, m.leftPt - 40.0, item.height + 4.0),
+                            QRectF(20.0, alignedY, m.leftPt - 52.0, item.height + 4.0),
                             box.lineHeight, ink, Qt::AlignRight);
             drawWrappedText(painter, numStr, numFont,
-                            QRectF(m.leftPt + m.bodyWidthPt() + 14.0, item.y, m.rightPt - 22.0, item.height + 4.0),
+                            QRectF(m.leftPt + m.bodyWidthPt() + 18.0, alignedY, m.rightPt - 26.0, item.height + 4.0),
                             box.lineHeight, ink, Qt::AlignLeft);
         }
         if (script.format == Screenplay::FormatStyle::Korean
