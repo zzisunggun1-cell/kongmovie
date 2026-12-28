@@ -190,8 +190,10 @@ Item {
             }
         }
 
-        // Standard top-right page number for pages 2+, aligned to the body margin.
+        // Standard top-right page number for pages 2+ in Hollywood mode
+        // (Korean page numbers sit at the bottom center of each page).
         Label {
+            visible: !row.koreanMode
             anchors.top: gapStrip.bottom
             anchors.topMargin: 8 * row.unitScale
             anchors.right: parent.right

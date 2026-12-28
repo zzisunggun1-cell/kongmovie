@@ -725,8 +725,14 @@ void paintPage(QPainter *painter, const PaginatedScript &script, int pageIndex,
         return;
     }
 
-    // Standard screenplay page number at top-right (pages 2+).
-    if (page.pageNumber >= 2) {
+    // Page numbers: Korean uses bottom-center "-1-" on every content page;
+    // Hollywood uses standard top-right "2." on pages 2+.
+    if (script.format == Screenplay::FormatStyle::Korean) {
+        QFont numFont = resolveFont(script.format, bodyPt);
+        drawWrappedText(painter, QString("-%1-").arg(page.pageNumber), numFont,
+                        QRectF(m.leftPt, m.pagePt.height() - m.bottomPt * 0.58, m.bodyWidthPt(), 20.0),
+                        1.0, muted, Qt::AlignHCenter);
+    } else if (page.pageNumber >= 2) {
         QFont numFont = resolveFont(script.format, bodyPt);
         drawWrappedText(painter, QString("%1.").arg(page.pageNumber), numFont,
                         QRectF(m.leftPt, 34.0, m.bodyWidthPt(), 20.0), 1.0, muted, Qt::AlignRight);
@@ -753,6 +759,18 @@ void paintPage(QPainter *painter, const PaginatedScript &script, int pageIndex,
                         resolveFont(script.format, box.fontPt, box.bold, box.italic),
                         QRectF(m.leftPt + box.leftPt, item.y, box.widthPt, item.height + 4.0),
                         box.lineHeight, color, box.align);
+        if (script.format == Screenplay::FormatStyle::Hollywood
+            && item.type == Screenplay::BlockType::SceneHeading && item.sceneNumber > 0) {
+            // Standard Final Draft shooting-script scene numbers in left & right margins.
+            const QString numStr = QString::number(item.sceneNumber);
+            const QFont numFont = resolveFont(script.format, box.fontPt, true);
+            drawWrappedText(painter, numStr, numFont,
+                            QRectF(24.0, item.y, m.leftPt - 40.0, item.height + 4.0),
+                            box.lineHeight, ink, Qt::AlignRight);
+            drawWrappedText(painter, numStr, numFont,
+                            QRectF(m.leftPt + m.bodyWidthPt() + 14.0, item.y, m.rightPt - 22.0, item.height + 4.0),
+                            box.lineHeight, ink, Qt::AlignLeft);
+        }
         if (script.format == Screenplay::FormatStyle::Korean
             && item.type == Screenplay::BlockType::SceneHeading) {
             painter->setPen(QPen(rule, 0.75));
