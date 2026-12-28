@@ -11,6 +11,7 @@
 #include <QPdfWriter>
 #include <QRegularExpression>
 #include <QSaveFile>
+#include <QTextCharFormat>
 #include <QTextLayout>
 #include <QTextOption>
 #include <algorithm>
@@ -88,6 +89,138 @@ void drawWrappedText(QPainter *painter, const QString &text, const QFont &font, 
         }
         layout.endLayout();
         layout.draw(painter, QPointF(0, 0));
+    }
+    painter->restore();
+}
+
+QString normalizeParen(const QString &raw) {
+    QString p = raw.trimmed();
+    if (p.isEmpty())
+        return p;
+    if (!p.startsWith('('))
+        p.prepend('(');
+    if (!p.endsWith(')'))
+        p.append(')');
+    return p;
+}
+
+double measurePairedKoreanHeight(const QString &parenText, const QString &dlgText,
+                                 const QFont &parenFont, const QFont &dlgFont,
+                                 double maxWidth, double lineHeightFactor,
+                                 Qt::Alignment align = Qt::AlignLeft) {
+    if (parenText.isEmpty())
+        return measureWrappedHeight(dlgText, dlgFont, maxWidth, lineHeightFactor, align);
+    if (dlgText.isEmpty())
+        return measureWrappedHeight(parenText, parenFont, maxWidth, lineHeightFactor, align);
+
+    const QImage &ref = ref72DpiDevice();
+    const QFontMetricsF fm(dlgFont, const_cast<QImage *>(&ref));
+    const double lineHeight = std::max(fm.height(), dlgFont.pointSizeF() * lineHeightFactor);
+
+    QTextOption option;
+    option.setWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
+    option.setAlignment(align);
+
+    QTextCharFormat parenFmt;
+    parenFmt.setFont(parenFont);
+
+    const QString combined = parenText + QStringLiteral(" ") + dlgText;
+    const int parenLen = parenText.size();
+    int offset = 0;
+    int lineCount = 0;
+    const QStringList paragraphs = combined.split('\n');
+    for (const QString &para : paragraphs) {
+        if (para.isEmpty()) {
+            ++lineCount;
+            offset += 1;
+            continue;
+        }
+        QTextLayout layout(para, dlgFont, const_cast<QImage *>(&ref));
+        layout.setTextOption(option);
+        if (offset < parenLen) {
+            const int len = std::min(static_cast<int>(para.size()), parenLen - offset);
+            QTextLayout::FormatRange range;
+            range.start = 0;
+            range.length = len;
+            range.format = parenFmt;
+            layout.setFormats({range});
+        }
+        layout.beginLayout();
+        while (true) {
+            QTextLine line = layout.createLine();
+            if (!line.isValid())
+                break;
+            line.setLineWidth(maxWidth);
+            ++lineCount;
+        }
+        layout.endLayout();
+        offset += para.size() + 1;
+    }
+    return lineHeight * std::max(1, lineCount);
+}
+
+void drawPairedKoreanText(QPainter *painter, const QString &parenText, const QString &dlgText,
+                          const QFont &parenFont, const QFont &dlgFont, const QRectF &rect,
+                          double lineHeightFactor, const QColor &parenColor, const QColor &dlgColor,
+                          Qt::Alignment align = Qt::AlignLeft) {
+    if (parenText.isEmpty()) {
+        drawWrappedText(painter, dlgText, dlgFont, rect, lineHeightFactor, dlgColor, align);
+        return;
+    }
+    if (dlgText.isEmpty()) {
+        drawWrappedText(painter, parenText, parenFont, rect, lineHeightFactor, parenColor, align);
+        return;
+    }
+
+    painter->save();
+    const QFont drawParenFont = fontForDevice(parenFont, painter->device());
+    const QFont drawDlgFont = fontForDevice(dlgFont, painter->device());
+    painter->setFont(drawDlgFont);
+    painter->setPen(dlgColor);
+
+    QTextOption option;
+    option.setWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
+    option.setAlignment(align);
+
+    QTextCharFormat parenFmt;
+    parenFmt.setFont(drawParenFont);
+    parenFmt.setForeground(parenColor);
+
+    const QFontMetricsF fm(drawDlgFont, painter->device());
+    const double lineHeight = std::max(fm.height(), dlgFont.pointSizeF() * lineHeightFactor);
+    double y = rect.top();
+    const QString combined = parenText + QStringLiteral(" ") + dlgText;
+    const int parenLen = parenText.size();
+    int offset = 0;
+    const QStringList paragraphs = combined.split('\n');
+    for (const QString &para : paragraphs) {
+        if (para.isEmpty()) {
+            y += lineHeight;
+            offset += 1;
+            continue;
+        }
+        QTextLayout layout(para, drawDlgFont, painter->device());
+        layout.setTextOption(option);
+        if (offset < parenLen) {
+            const int len = std::min(static_cast<int>(para.size()), parenLen - offset);
+            QTextLayout::FormatRange range;
+            range.start = 0;
+            range.length = len;
+            range.format = parenFmt;
+            layout.setFormats({range});
+        }
+        layout.beginLayout();
+        while (true) {
+            QTextLine line = layout.createLine();
+            if (!line.isValid())
+                break;
+            line.setLineWidth(rect.width());
+            line.setPosition(QPointF(rect.left(), y));
+            y += lineHeight;
+        }
+        layout.endLayout();
+        layout.draw(painter, QPointF(0, 0));
+        offset += para.size() + 1;
     }
     painter->restore();
 }
@@ -350,16 +483,16 @@ PaginatedScript paginate(const Screenplay::Document &doc, double baseFontPt) {
             // beside its dialogue (and optional inline parenthetical).
             if (b.type == Screenplay::BlockType::Character) {
                 QString charName = trimmed;
-                QString body;
+                QString parenBody;
+                QString dlgBody;
                 int j = i + 1;
                 while (j < blocks.size()) {
                     const auto nextType = blocks[j].type;
                     if (nextType == Screenplay::BlockType::Parenthetical) {
-                        const QString p = blocks[j].text.trimmed();
+                        const QString p = normalizeParen(blocks[j].text);
                         if (!p.isEmpty()) {
                             wordCount += countWords(p);
-                            const QString paren = p.startsWith('(') ? p : "(" + p + ")";
-                            body += body.isEmpty() ? paren : "\n" + paren;
+                            parenBody += parenBody.isEmpty() ? p : "\n" + p;
                         }
                         mb.item.extraBlockIndices.push_back(j);
                         ++j;
@@ -368,7 +501,7 @@ PaginatedScript paginate(const Screenplay::Document &doc, double baseFontPt) {
                         if (!d.isEmpty()) {
                             wordCount += countWords(d);
                             ++dialogueCount;
-                            body += body.isEmpty() ? d : " " + d;
+                            dlgBody = d;
                         }
                         mb.item.extraBlockIndices.push_back(j);
                         ++j;
@@ -379,15 +512,20 @@ PaginatedScript paginate(const Screenplay::Document &doc, double baseFontPt) {
                 }
                 if (j > i + 1) {
                     mb.item.characterLabel = charName;
-                    mb.item.text = body;
+                    mb.item.pairedParenthetical = parenBody;
+                    mb.item.text = dlgBody;
                     mb.item.pairedWithDialogue = true;
                     const BlockBox dlgBox = blockBoxFor(doc.format, Screenplay::BlockType::Dialogue, bodyPt);
+                    const BlockBox parenBox = blockBoxFor(doc.format, Screenplay::BlockType::Parenthetical, bodyPt);
                     const BlockBox charBox = blockBoxFor(doc.format, Screenplay::BlockType::Character, bodyPt);
                     mb.item.height = std::max(
                         measureWrappedHeight(charName, resolveFont(doc.format, charBox.fontPt, charBox.bold),
                                              92.0, 1.5),
-                        measureWrappedHeight(body, resolveFont(doc.format, dlgBox.fontPt, dlgBox.bold),
-                                             dlgBox.widthPt, dlgBox.lineHeight));
+                        measurePairedKoreanHeight(
+                            parenBody, dlgBody,
+                            resolveFont(doc.format, parenBox.fontPt, parenBox.bold, parenBox.italic),
+                            resolveFont(doc.format, dlgBox.fontPt, dlgBox.bold, dlgBox.italic),
+                            dlgBox.widthPt, dlgBox.lineHeight, dlgBox.align));
                     mb.spaceBefore = items.isEmpty() ? 0.0 : 8.0;
                     items.push_back(mb);
                     i = j - 1;
@@ -396,11 +534,14 @@ PaginatedScript paginate(const Screenplay::Document &doc, double baseFontPt) {
             }
 
             const BlockBox box = blockBoxFor(doc.format, b.type, bodyPt);
-            mb.item.text = (b.type == Screenplay::BlockType::SceneHeading)
-                             ? Screenplay::formatDisplayHeading(trimmed, sceneNumber, doc.format)
-                             : trimmed;
-            if (b.type == Screenplay::BlockType::SceneHeading)
+            if (b.type == Screenplay::BlockType::SceneHeading) {
+                mb.item.text = Screenplay::formatDisplayHeading(trimmed, sceneNumber, doc.format);
                 mb.item.sceneNumber = sceneNumber;
+            } else if (b.type == Screenplay::BlockType::Parenthetical) {
+                mb.item.text = normalizeParen(trimmed);
+            } else {
+                mb.item.text = trimmed;
+            }
             mb.item.height = measureWrappedHeight(mb.item.text,
                                                   resolveFont(doc.format, box.fontPt, box.bold, box.italic),
                                                   box.widthPt, box.lineHeight, box.align)
@@ -582,14 +723,16 @@ void paintPage(QPainter *painter, const PaginatedScript &script, int pageIndex,
     for (const PlacedItem &item : page.items) {
         if (script.format == Screenplay::FormatStyle::Korean && item.pairedWithDialogue) {
             const BlockBox dlgBox = blockBoxFor(script.format, Screenplay::BlockType::Dialogue, bodyPt);
+            const BlockBox parenBox = blockBoxFor(script.format, Screenplay::BlockType::Parenthetical, bodyPt);
             const BlockBox charBox = blockBoxFor(script.format, Screenplay::BlockType::Character, bodyPt);
             drawWrappedText(painter, item.characterLabel,
                             resolveFont(script.format, charBox.fontPt, charBox.bold),
                             QRectF(m.leftPt, item.y, 92.0, item.height + 8.0), 1.5, ink, Qt::AlignLeft);
-            drawWrappedText(painter, item.text,
-                            resolveFont(script.format, dlgBox.fontPt, dlgBox.bold),
-                            QRectF(m.leftPt + dlgBox.leftPt, item.y, dlgBox.widthPt, item.height + 8.0),
-                            dlgBox.lineHeight, ink, dlgBox.align);
+            drawPairedKoreanText(painter, item.pairedParenthetical, item.text,
+                                 resolveFont(script.format, parenBox.fontPt, parenBox.bold, parenBox.italic),
+                                 resolveFont(script.format, dlgBox.fontPt, dlgBox.bold, dlgBox.italic),
+                                 QRectF(m.leftPt + dlgBox.leftPt, item.y, dlgBox.widthPt, item.height + 8.0),
+                                 dlgBox.lineHeight, muted, ink, dlgBox.align);
             continue;
         }
         const BlockBox box = blockBoxFor(script.format, item.type, bodyPt);

@@ -834,8 +834,26 @@ private slots:
             "Title: 새벽 첫차\nAuthor: 홍길동\nFormat: korean\n\n"
             "S#1. 시외버스터미널 (새벽)\n\n"
             "텅 빈 대합실.\n\n"
-            "@민수\n(낮은 목소리로)\n정말 떠나는 거야?\n\n"
+            "@민수\n(낮은 목소리로)\n정말 떠나는 거야?\n(잠시 침묵)\n알겠어.\n\n"
             "암전.\n");
+        const auto koPaginated = ScreenplayPrinter::paginate(koDoc, 10.0);
+        QVERIFY(koPaginated.pages.size() >= 2);
+        bool sawPairedItalicParen = false;
+        bool sawMidDialogueParen = false;
+        for (const auto &it : koPaginated.pages[1].items) {
+            if (it.pairedWithDialogue && it.pairedParenthetical == QStringLiteral("(낮은 목소리로)")
+                && it.text == QStringLiteral("정말 떠나는 거야?")) {
+                sawPairedItalicParen = true;
+            }
+            if (!it.pairedWithDialogue && it.type == Screenplay::BlockType::Parenthetical
+                && it.text == QStringLiteral("(잠시 침묵)")) {
+                sawMidDialogueParen = true;
+            }
+        }
+        QVERIFY(sawPairedItalicParen);
+        QVERIFY(sawMidDialogueParen);
+        QVERIFY(ScreenplayPrinter::blockBoxFor(Screenplay::FormatStyle::Korean,
+                                               Screenplay::BlockType::Parenthetical, 10.0).italic);
         const QString koPdf = dir.filePath("ko.pdf");
         QString err;
         QVERIFY2(ScreenplayPrinter::exportPdf(koDoc, koPdf, &err), qPrintable(err));

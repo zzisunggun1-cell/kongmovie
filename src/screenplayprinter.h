@@ -19,7 +19,8 @@ struct PlacedItem {
     int blockIndex = -1;
     Screenplay::BlockType type = Screenplay::BlockType::Action;
     QString text;
-    QString characterLabel; // Used in Korean side-by-side dialogue rows.
+    QString characterLabel;      // Used in Korean side-by-side dialogue rows.
+    QString pairedParenthetical; // Leading parenthetical(s) styled italic inline before Korean dialogue.
     int sceneNumber = 0;
     double y = 0.0;
     double height = 0.0;
