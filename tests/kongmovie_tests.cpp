@@ -1409,11 +1409,11 @@ private slots:
 
     void translatorSeesAFirstPick() {
         QTemporaryDir dir;
-        QVERIFY(write(dir.path() + "/da.json", R"({"Save": "Gem"})"));
+        QVERIFY(write(dir.path() + "/ko.json", R"({"Save": "저장"})"));
         Translator translator(dir.path() + "/omarchy/language", dir.path());
         QVERIFY(QDir(dir.path()).mkpath("omarchy"));
-        QVERIFY(write(dir.path() + "/omarchy/language", "da\n"));
-        QTRY_COMPARE(translator.translate("Main", "Save"), QString("Gem"));
+        QVERIFY(write(dir.path() + "/omarchy/language", "ko\n"));
+        QTRY_COMPARE(translator.translate("Main", "Save"), QString("저장"));
     }
 
     void translatorPicksPluralForms() {
