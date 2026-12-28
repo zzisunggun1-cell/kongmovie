@@ -320,13 +320,14 @@ private slots:
         QCOMPARE(editorScroller->property("active").toBool(), false);
         QCOMPARE(blockList->property("contentY").toDouble(), whileHoldingY);
 
-        // 1b. Lifting fingers (ScrollEnd) right after moving launches kinetic glide,
-        //     and placing two fingers back on the touchpad stops it immediately in place.
+        // 1b. Lifting fingers (including duplicate ScrollEnd for vertical+horizontal axes as on Wayland)
+        //     launches kinetic glide, and placing two fingers back on the touchpad stops it immediately.
         for (int i = 0; i < 4; ++i) {
             sendWheel(editorCenter, QPoint(0, -45), QPoint(0, -45), Qt::ScrollUpdate);
             QTest::qWait(10);
         }
         const double beforeCoastY = blockList->property("contentY").toDouble();
+        sendWheel(editorCenter, QPoint(0, 0), QPoint(0, 0), Qt::ScrollEnd);
         sendWheel(editorCenter, QPoint(0, 0), QPoint(0, 0), Qt::ScrollEnd);
         QTRY_VERIFY_WITH_TIMEOUT(blockList->property("contentY").toDouble() > beforeCoastY + 100.0, 500);
         QVERIFY(editorScroller->property("active").toBool());

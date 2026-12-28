@@ -111,6 +111,7 @@ private:
 
     QVector<VelocitySample> m_samples;
     bool m_sawScrollPhase = false;
+    bool m_gestureActive = false;
     bool m_receivedNativeMomentum = false;
     bool m_coasting = false;
     bool m_springing = false;

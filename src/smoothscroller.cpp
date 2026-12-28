@@ -319,6 +319,7 @@ void SmoothScroller::stopMotionTimersOnly() {
 void SmoothScroller::stop() {
     stopMotionTimersOnly();
     m_samples.clear();
+    m_gestureActive = false;
     if (std::abs(m_overscrollScreenPx) > 1e-4) {
         clampToBoundsNow();
         setOverscrollInternal(0.0);
@@ -335,6 +336,8 @@ void SmoothScroller::cancelKineticScroll() {
 }
 
 void SmoothScroller::onWaylandHoldBegin(quint32 fingers) {
+    if (m_debug)
+        std::fprintf(stderr, "[SmoothScroller] hold_begin fingers=%u coasting=%d\n", fingers, m_coasting ? 1 : 0);
     if (!m_enabled || fingers < 2)
         return;
     cancelKineticScroll();
@@ -363,18 +366,13 @@ bool SmoothScroller::hitTestTarget(const QPointF &scenePos) const {
 }
 
 bool SmoothScroller::isTouchpadEvent(const QWheelEvent *ev) const {
-    // Strictly distinguish touchpad from physical mouse wheel:
-    // On Wayland, wl_pointer::axis_source == FINGER sets ScrollBegin/Update/End
-    // and MouseEventSynthesizedBySystem, whereas physical mouse wheels always
-    // arrive with NoScrollPhase and MouseEventNotSynthesized (even when pixelDelta
-    // is non-zero). Never treat a physical mouse wheel as a touchpad.
-    if (ev->device() && ev->device()->type() == QInputDevice::DeviceType::TouchPad)
-        return true;
-    if (ev->phase() != Qt::NoScrollPhase)
-        return true;
-    if (ev->source() == Qt::MouseEventSynthesizedBySystem)
-        return true;
-    return false;
+    // On Wayland, Qt shares one QPointingDevice across the wl_seat whose type can
+    // report TouchPad even for physical mouse wheels. Rely strictly on scroll phase
+    // and system-synthesized source (set by qtwayland from wl_pointer::axis_source):
+    //   - Touchpad: phase != NoScrollPhase OR source == MouseEventSynthesizedBySystem
+    //   - Physical mouse wheel: phase == NoScrollPhase AND source == MouseEventNotSynthesized
+    return ev->phase() != Qt::NoScrollPhase
+           || ev->source() == Qt::MouseEventSynthesizedBySystem;
 }
 
 double SmoothScroller::rawTouchpadScreenDelta(const QWheelEvent *ev) const {
@@ -446,7 +444,10 @@ bool SmoothScroller::handleWheel(QWheelEvent *ev) {
             m_sawScrollPhase = true;
             m_receivedNativeMomentum = false;
             stopMotionTimersOnly();
-            m_samples.clear();
+            if (!m_gestureActive) {
+                m_gestureActive = true;
+                m_samples.clear();
+            }
             emit userScrolled();
             if (std::abs(screenDy) > 0.0)
                 handleTouchpadDelta(screenDy, true);
@@ -456,6 +457,7 @@ bool SmoothScroller::handleWheel(QWheelEvent *ev) {
         case Qt::ScrollMomentum:
             m_sawScrollPhase = true;
             m_receivedNativeMomentum = true;
+            m_gestureActive = false;
             stopMotionTimersOnly();
             if (std::abs(screenDy) > 0.0) {
                 emit userScrolled();
@@ -465,17 +467,25 @@ bool SmoothScroller::handleWheel(QWheelEvent *ev) {
             return true;
 
         case Qt::ScrollEnd:
-            // Fingers physically lifted off the touchpad: only now launch kinetic glide or snap-back.
+            // Wayland compositors/Qt emit ScrollEnd once per stopped axis (vertical + horizontal).
+            // Process release only on the first ScrollEnd of an active gesture so the duplicate
+            // axis stop never cancels the kinetic glide that just started.
             m_sawScrollPhase = true;
-            if (std::abs(screenDy) > 0.0)
+            if (std::abs(screenDy) > 0.0) {
+                m_gestureActive = true;
                 handleTouchpadDelta(screenDy, true);
-            beginTouchpadRelease();
+            }
+            if (m_gestureActive) {
+                m_gestureActive = false;
+                beginTouchpadRelease();
+            }
             ev->accept();
             return true;
 
         case Qt::ScrollUpdate:
             // Fingers are still touching the touchpad: track 1:1 with zero coasting timer.
             m_sawScrollPhase = true;
+            m_gestureActive = true;
             if (std::abs(screenDy) > 0.0)
                 handleTouchpadDelta(screenDy, true);
             ev->accept();
