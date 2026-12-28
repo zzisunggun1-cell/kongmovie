@@ -30,7 +30,7 @@ ApplicationWindow {
     property int previewPage: 0
     property string pendingAction: ""
 
-    readonly property bool modalOpen: helpPopup.opened || titleDialog.opened || unsavedDialog.opened || pageNumberPopup.opened || themeModePopup.opened
+    readonly property bool modalOpen: helpPopup.opened || titleDialog.opened || unsavedDialog.opened || pageNumberPopup.opened || themeModePopup.opened || spellCheckPopup.opened
 
     function goToPreviewPage(pageIdx, instant) {
         const count = Math.max(1, backend.previewPageCount)
@@ -1279,6 +1279,137 @@ ApplicationWindow {
                         color: backend.statusIsError ? (theme.colors.red || "#f7768e") : theme.foreground
                         elide: Text.ElideRight
                         Layout.maximumWidth: 320
+                    }
+
+                    // Spellcheck toggle & auto-fix button (to the left of the font size control)
+                    Rectangle {
+                        id: spellCheckBtn
+                        objectName: "spellCheckBtn"
+                        Layout.preferredHeight: 20
+                        Layout.preferredWidth: spellBtnRow.implicitWidth + 12
+                        radius: Math.min(3, theme.radius)
+                        color: spellCheckPopup.opened
+                               ? Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.12)
+                               : (spellBtnMouse.containsMouse
+                                  ? Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.08)
+                                  : "transparent")
+                        border.color: spellCheckPopup.opened ? win.dividerColor : "transparent"
+
+                        RowLayout {
+                            id: spellBtnRow
+                            anchors.centerIn: parent
+                            spacing: 5
+
+                            Rectangle {
+                                Layout.preferredWidth: 6
+                                Layout.preferredHeight: 6
+                                radius: 3
+                                color: !backend.spellCheckEnabled
+                                       ? "transparent"
+                                       : (backend.spellingErrorCount > 0
+                                          ? (theme.colors.red || "#e53935")
+                                          : theme.accent)
+                                border.color: !backend.spellCheckEnabled ? win.mutedColor : "transparent"
+                                border.width: !backend.spellCheckEnabled ? 1 : 0
+                            }
+
+                            Label {
+                                text: backend.spellCheckEnabled && backend.spellingErrorCount > 0
+                                      ? qsTr("Spell") + " · " + Number(backend.spellingErrorCount).toLocaleString(Qt.locale(), 'f', 0)
+                                      : qsTr("Spell")
+                                font.pixelSize: 11
+                                color: backend.spellCheckEnabled ? theme.foreground : win.mutedColor
+                            }
+                        }
+
+                        MouseArea {
+                            id: spellBtnMouse
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: spellCheckPopup.opened ? spellCheckPopup.close() : spellCheckPopup.open()
+                        }
+
+                        ToolTip.visible: spellBtnMouse.containsMouse && !spellCheckPopup.opened
+                        ToolTip.delay: 400
+                        ToolTip.text: qsTr("Spell check")
+
+                        Popup {
+                            id: spellCheckPopup
+                            objectName: "spellCheckPopup"
+                            y: -implicitHeight - 8
+                            x: win.rightToLeft ? 0 : Math.min(0, parent.width - implicitWidth)
+                            padding: 14
+                            focus: true
+                            closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+                            background: Rectangle {
+                                color: theme.background
+                                border.color: win.dividerColor
+                                radius: theme.radius
+                            }
+
+                            ColumnLayout {
+                                spacing: 10
+                                LayoutMirroring.enabled: win.rightToLeft
+                                LayoutMirroring.childrenInherit: true
+
+                                Label {
+                                    text: qsTr("Spell check")
+                                    font.pixelSize: 13
+                                    font.bold: true
+                                }
+
+                                CheckBox {
+                                    id: spellCheckToggle
+                                    objectName: "spellCheckToggle"
+                                    text: qsTr("Underline spelling errors")
+                                    checked: backend.spellCheckEnabled
+                                    font.pixelSize: 12
+                                    padding: 0
+                                    onToggled: backend.spellCheckEnabled = checked
+                                }
+
+                                Label {
+                                    font.pixelSize: 11
+                                    color: !backend.spellCheckAvailable
+                                           ? (theme.colors.red || "#e53935")
+                                           : (backend.spellingErrorCount > 0 ? theme.foreground : win.mutedColor)
+                                    text: !backend.spellCheckAvailable
+                                          ? qsTr("No spellcheck dictionaries found")
+                                          : (backend.spellingErrorCount > 0
+                                             ? qsTr("%Ln spelling errors", "", backend.spellingErrorCount)
+                                             : qsTr("No spelling errors"))
+                                }
+
+                                Button {
+                                    id: autoFixSpellBtn
+                                    objectName: "autoFixSpellBtn"
+                                    Layout.fillWidth: true
+                                    highlighted: true
+                                    Material.roundedScale: theme.radius
+                                    enabled: backend.spellCheckEnabled && backend.spellCheckAvailable && backend.spellingErrorCount > 0
+                                    text: qsTr("Auto-fix all")
+                                    contentItem: Text {
+                                        text: autoFixSpellBtn.text
+                                        font.pixelSize: 12
+                                        font.bold: true
+                                        color: autoFixSpellBtn.enabled ? theme.accentForeground : win.mutedColor
+                                        horizontalAlignment: Text.AlignHCenter
+                                        verticalAlignment: Text.AlignVCenter
+                                    }
+                                    onClicked: {
+                                        backend.autoFixAllSpelling()
+                                        spellCheckPopup.close()
+                                    }
+                                }
+
+                                Label {
+                                    font.pixelSize: 10
+                                    color: win.mutedColor
+                                    text: qsTr("Right-click underlined words for suggestions")
+                                }
+                            }
+                        }
                     }
 
                     RowLayout {

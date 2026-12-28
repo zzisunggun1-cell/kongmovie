@@ -202,6 +202,11 @@ Backend::Backend(FilePicker *picker, Screenplay::FormatStyle defaultFormat, QObj
         if (!m_statusIsError)
             clearStatus();
     });
+    connect(&m_spellChecker, &SpellChecker::revisionChanged, this, [this] {
+        recomputeSpellingErrors();
+        emit spellCheckChanged();
+    });
+    connect(&m_spellChecker, &SpellChecker::enabledChanged, this, &Backend::spellCheckChanged);
 
     newDocument();
 }
@@ -355,11 +360,126 @@ QVariantList Backend::blockBoxes() const {
     return list;
 }
 
-void Backend::prepareEditorDocument(QObject *quickTextDoc) const {
+void Backend::prepareEditorDocument(QObject *quickTextDoc, int blockType) {
     if (auto *qtd = qobject_cast<QQuickTextDocument *>(quickTextDoc)) {
-        if (auto *doc = qtd->textDocument())
+        if (auto *doc = qtd->textDocument()) {
             doc->setDocumentMargin(0.0);
+            const auto type = static_cast<Screenplay::BlockType>(Screenplay::clampType(blockType));
+            auto *highlighter = doc->findChild<SpellHighlighter *>(QString(), Qt::FindDirectChildrenOnly);
+            if (!highlighter)
+                new SpellHighlighter(doc, &m_spellChecker, type);
+            else
+                highlighter->setBlockType(type);
+        }
     }
+}
+
+void Backend::startSpellChecker() {
+    m_spellChecker.loadDictionariesAsync();
+}
+
+void Backend::setSpellCheckEnabled(bool enabled) {
+    m_spellChecker.setEnabled(enabled);
+}
+
+QVariantMap Backend::spellInfoAt(int blockIndex, int cursorPos) const {
+    QVariantMap info{
+        {"misspelled", false},
+        {"word", QString()},
+        {"start", 0},
+        {"length", 0},
+        {"suggestions", QStringList{}},
+    };
+    const auto &blocks = m_model.blocks();
+    if (!m_spellChecker.enabled() || !m_spellChecker.available() || blockIndex < 0 || blockIndex >= blocks.size())
+        return info;
+    const auto &block = blocks[blockIndex];
+    const auto misspellings = m_spellChecker.findMisspellings(block.text, block.type);
+    for (const auto &m : misspellings) {
+        if (cursorPos >= m.start && cursorPos <= m.start + m.length) {
+            info["misspelled"] = true;
+            info["word"] = m.word;
+            info["start"] = m.start;
+            info["length"] = m.length;
+            info["suggestions"] = m_spellChecker.suggestionsFor(m.word, 6);
+            return info;
+        }
+    }
+    return info;
+}
+
+void Backend::replaceSpellWord(int blockIndex, int start, int length, const QString &replacement) {
+    const auto &blocks = m_model.blocks();
+    if (blockIndex < 0 || blockIndex >= blocks.size() || start < 0 || length <= 0
+        || start + length > blocks[blockIndex].text.size()) {
+        return;
+    }
+    QString updated = blocks[blockIndex].text;
+    updated.replace(start, length, replacement);
+    pushUndoSnapshot(false);
+    m_model.setBlockText(blockIndex, updated);
+    syncDocumentFromModel();
+    rebuildDerivedState();
+    updateDirty();
+    if (blockIndex == m_activeBlock)
+        updateSuggestions(blockIndex);
+    requestFocus(blockIndex, start + replacement.size());
+}
+
+void Backend::addWordToDictionary(const QString &word) {
+    m_spellChecker.addUserWord(word);
+}
+
+void Backend::ignoreSpellWord(const QString &word) {
+    m_spellChecker.ignoreWord(word);
+}
+
+int Backend::autoFixAllSpelling() {
+    if (!m_spellChecker.enabled() || !m_spellChecker.available())
+        return 0;
+
+    const auto blocks = m_model.blocks();
+    struct BlockPatch {
+        int index;
+        QString text;
+    };
+    QVector<BlockPatch> patches;
+    int fixedCount = 0;
+
+    for (int i = 0; i < blocks.size(); ++i) {
+        const auto misspellings = m_spellChecker.findMisspellings(blocks[i].text, blocks[i].type);
+        if (misspellings.isEmpty())
+            continue;
+        QString text = blocks[i].text;
+        bool blockModified = false;
+        // Replace right-to-left so earlier indices stay valid.
+        for (int j = misspellings.size() - 1; j >= 0; --j) {
+            const auto &m = misspellings[j];
+            const QStringList suggs = m_spellChecker.suggestionsFor(m.word, 1);
+            if (!suggs.isEmpty()) {
+                text.replace(m.start, m.length, suggs.first());
+                ++fixedCount;
+                blockModified = true;
+            }
+        }
+        if (blockModified)
+            patches.push_back({i, text});
+    }
+
+    if (fixedCount == 0) {
+        setStatus(StatusKind::SpellNothingToFix);
+        return 0;
+    }
+
+    pushUndoSnapshot(false);
+    for (const auto &p : patches)
+        m_model.setBlockText(p.index, p.text);
+    syncDocumentFromModel();
+    rebuildDerivedState();
+    updateDirty();
+    updateSuggestions(m_activeBlock);
+    setStatus(StatusKind::SpellFixed, {}, false, fixedCount);
+    return fixedCount;
 }
 
 QString Backend::lastFilePath() const {
@@ -407,6 +527,10 @@ QString Backend::statusMessage() const {
         return tr("Switched to Korean format");
     case StatusKind::FormatHollywood:
         return tr("Switched to Hollywood format");
+    case StatusKind::SpellFixed:
+        return tr("Fixed %Ln spelling errors", "", m_statusCount);
+    case StatusKind::SpellNothingToFix:
+        return tr("No automatic spelling fixes available");
     }
     return {};
 }
@@ -429,6 +553,7 @@ void Backend::newDocument() {
     m_lastEditBlock = -1;
     m_lastEditMs = 0;
     m_activeBlock = 0;
+    m_spellChecker.clearIgnoredWords();
     m_savedFountain = Screenplay::toFountain(m_doc);
 
     emit fileChanged();
@@ -465,6 +590,7 @@ bool Backend::loadFromFile(const QString &path) {
     m_lastEditBlock = -1;
     m_lastEditMs = 0;
     m_activeBlock = 0;
+    m_spellChecker.clearIgnoredWords();
 
     emit fileChanged();
     emit formatChanged();
@@ -850,15 +976,28 @@ void Backend::redo() {
     emit undoStateChanged();
 }
 
-void Backend::setStatus(StatusKind kind, const QString &arg, bool isError) {
+void Backend::setStatus(StatusKind kind, const QString &arg, bool isError, int count) {
     m_statusKind = kind;
     m_statusArg = arg;
+    m_statusCount = count;
     m_statusIsError = isError;
     emit statusChanged();
     if (!isError)
         m_statusClearTimer.start();
     else
         m_statusClearTimer.stop();
+}
+
+void Backend::recomputeSpellingErrors() {
+    int count = 0;
+    if (m_spellChecker.enabled() && m_spellChecker.available()) {
+        for (const auto &block : m_doc.blocks)
+            count += m_spellChecker.findMisspellings(block.text, block.type).size();
+    }
+    if (count != m_spellingErrorCount) {
+        m_spellingErrorCount = count;
+        emit spellCheckChanged();
+    }
 }
 
 void Backend::pushUndoSnapshot(bool coalesce, int editingBlock) {
@@ -927,6 +1066,17 @@ void Backend::rebuildDerivedState() {
         entry["page"] = m_paginated.blockToPage.value(i, 1);
         sceneList.push_back(entry);
     }
+
+    QSet<QString> characterNames;
+    for (const auto &block : m_doc.blocks) {
+        if (block.type != Screenplay::BlockType::Character)
+            continue;
+        const QString name = Screenplay::normalizeCharacter(block.text).toLower();
+        if (!name.isEmpty())
+            characterNames.insert(name);
+    }
+    m_spellChecker.setCharacterNames(characterNames);
+    recomputeSpellingErrors();
 
     m_scenes = sceneList;
     emit scenesChanged();

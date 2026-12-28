@@ -35,6 +35,8 @@ Item {
     property bool suggestionPicked: false
     property bool suggestionsDismissed: false
     property bool syncingText: false
+    property bool editorReady: false
+    property var spellMenuInfo: ({ misspelled: false, word: "", start: 0, length: 0, suggestions: [] })
 
     readonly property bool showPageBreak: startsPage && pageNumber >= 2
     readonly property real pageBreakHeight: showPageBreak ? (52 * unitScale) : 0
@@ -121,6 +123,11 @@ Item {
     width: ListView.view ? ListView.view.width : (595.28 * unitScale)
     implicitHeight: pageBreakHeight + contentCol.implicitHeight + topSpace
     z: showSuggestions ? 20 : (isActive ? 5 : 1)
+
+    onBlockTypeChanged: {
+        if (editorReady)
+            backend.prepareEditorDocument(editor.textDocument, row.blockType)
+    }
 
     onTextChanged: {
         if (editor.text !== text && !editor.inputMethodComposing) {
@@ -336,10 +343,11 @@ Item {
                 }
 
                 Component.onCompleted: {
-                    backend.prepareEditorDocument(textDocument)
                     row.syncingText = true
                     text = row.text
+                    backend.prepareEditorDocument(textDocument, row.blockType)
                     row.syncingText = false
+                    row.editorReady = true
                     if (row.isActive && row.autoFocusPending && backend.focusRequestBlock === row.index) {
                         const reqId = backend.focusRequestId
                         row.autoFocusClaimed(reqId)
@@ -369,7 +377,7 @@ Item {
                 }
 
                 onTextChanged: {
-                    if (!row.syncingText)
+                    if (!row.syncingText && row.editorReady && text !== row.text)
                         backend.updateBlockText(row.index, text)
                 }
 
@@ -468,6 +476,166 @@ Item {
                     opacity: 0.55
                     horizontalAlignment: editor.horizontalAlignment
                     elide: Text.ElideRight
+                }
+
+                // Right-click a red-underlined word to pick a correction or add to dictionary.
+                MouseArea {
+                    anchors.fill: parent
+                    acceptedButtons: Qt.RightButton
+                    onClicked: (mouse) => {
+                        const pos = editor.positionAt(mouse.x, mouse.y)
+                        const info = backend.spellInfoAt(row.index, pos)
+                        if (info && info.misspelled) {
+                            row.spellMenuInfo = info
+                            spellContextMenu.x = Math.min(Math.max(0, mouse.x),
+                                                          Math.max(0, editor.width - 180 * row.uiScale))
+                            spellContextMenu.y = mouse.y + 8 * row.uiScale
+                            spellContextMenu.open()
+                        }
+                    }
+                }
+
+                Popup {
+                    id: spellContextMenu
+                    objectName: "spellContextMenu_" + row.index
+                    padding: 6
+                    focus: true
+                    closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+                    background: Rectangle {
+                        color: row.popupBg
+                        border.color: row.subtleBorder
+                        radius: Math.min(4, theme.radius)
+                    }
+
+                    Column {
+                        spacing: 2
+                        width: 190
+                        LayoutMirroring.enabled: Qt.application.layoutDirection === Qt.RightToLeft
+                        LayoutMirroring.childrenInherit: true
+
+                        Repeater {
+                            model: row.spellMenuInfo.suggestions || []
+                            delegate: Rectangle {
+                                required property int index
+                                required property string modelData
+                                objectName: "spellSuggestion_" + index
+                                width: parent.width
+                                height: 28
+                                radius: Math.min(3, theme.radius)
+                                color: suggMouse.containsMouse
+                                       ? theme.accent
+                                       : "transparent"
+
+                                Label {
+                                    anchors.fill: parent
+                                    anchors.leftMargin: 10
+                                    anchors.rightMargin: 10
+                                    verticalAlignment: Text.AlignVCenter
+                                    text: modelData
+                                    font.pixelSize: 12
+                                    font.bold: true
+                                    color: suggMouse.containsMouse ? theme.accentForeground : theme.foreground
+                                    elide: Text.ElideRight
+                                    horizontalAlignment: Text.AlignLeft
+                                }
+
+                                MouseArea {
+                                    id: suggMouse
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: {
+                                        backend.replaceSpellWord(row.index, row.spellMenuInfo.start,
+                                                                 row.spellMenuInfo.length, modelData)
+                                        spellContextMenu.close()
+                                    }
+                                }
+                            }
+                        }
+
+                        Label {
+                            visible: !(row.spellMenuInfo.suggestions && row.spellMenuInfo.suggestions.length > 0)
+                            width: parent.width
+                            leftPadding: 10
+                            rightPadding: 10
+                            topPadding: 4
+                            bottomPadding: 4
+                            text: qsTr("No suggestions")
+                            font.pixelSize: 11
+                            color: row.mutedColor
+                            horizontalAlignment: Text.AlignLeft
+                        }
+
+                        Rectangle {
+                            width: parent.width
+                            height: 1
+                            color: row.subtleBorder
+                        }
+
+                        Rectangle {
+                            objectName: "spellAddDictBtn"
+                            width: parent.width
+                            height: 28
+                            radius: Math.min(3, theme.radius)
+                            color: addDictMouse.containsMouse
+                                   ? Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.08)
+                                   : "transparent"
+
+                            Label {
+                                anchors.fill: parent
+                                anchors.leftMargin: 10
+                                anchors.rightMargin: 10
+                                verticalAlignment: Text.AlignVCenter
+                                text: qsTr("Add to dictionary")
+                                font.pixelSize: 12
+                                color: theme.foreground
+                                horizontalAlignment: Text.AlignLeft
+                            }
+
+                            MouseArea {
+                                id: addDictMouse
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: {
+                                    backend.addWordToDictionary(row.spellMenuInfo.word)
+                                    spellContextMenu.close()
+                                }
+                            }
+                        }
+
+                        Rectangle {
+                            objectName: "spellIgnoreBtn"
+                            width: parent.width
+                            height: 28
+                            radius: Math.min(3, theme.radius)
+                            color: ignoreMouse.containsMouse
+                                   ? Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.08)
+                                   : "transparent"
+
+                            Label {
+                                anchors.fill: parent
+                                anchors.leftMargin: 10
+                                anchors.rightMargin: 10
+                                verticalAlignment: Text.AlignVCenter
+                                text: qsTr("Ignore")
+                                font.pixelSize: 12
+                                color: row.mutedColor
+                                horizontalAlignment: Text.AlignLeft
+                            }
+
+                            MouseArea {
+                                id: ignoreMouse
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: {
+                                    backend.ignoreSpellWord(row.spellMenuInfo.word)
+                                    spellContextMenu.close()
+                                }
+                            }
+                        }
+                    }
                 }
             }
 

@@ -849,6 +849,72 @@ private slots:
         QCOMPARE(reparsed.blocks.first().text, QString("FADE IN:"));
     }
 
+    void spellCheckerFlagsSuggestsAndAutoFixes() {
+        QTemporaryDir dir;
+        const QString koAff = dir.filePath("ko.aff");
+        const QString koDic = dir.filePath("ko.dic");
+        const QString enAff = dir.filePath("en.aff");
+        const QString enDic = dir.filePath("en.dic");
+        QVERIFY(write(koAff, "SET UTF-8\n"));
+        QVERIFY(write(koDic, "3\n맞춤법\n화면을\n본다\n"));
+        QVERIFY(write(enAff, "SET UTF-8\n"));
+        QVERIFY(write(enDic, "3\nhello\nworld\ncoffee\n"));
+
+        FakeFilePicker picker;
+        Backend backend(&picker, Screenplay::FormatStyle::Korean);
+        backend.spellChecker()->setUserDictionaryPath(dir.filePath("user.dic"));
+        QVERIFY(backend.spellChecker()->loadDictionariesSync(koAff, koDic, enAff, enDic));
+        QVERIFY(backend.spellCheckAvailable());
+        QVERIFY(backend.spellCheckEnabled());
+
+        const QString scriptPath = dir.filePath("spell.fountain");
+        QVERIFY(write(scriptPath,
+                      "Format: korean\n\n"
+                      "S#1. 화면을 본다\n\n"
+                      "경은이 맟춤법 화면을 hello wrld 본다.\n\n"
+                      "@경은\n"
+                      "hello world\n\n"
+                      "CUT TO:\n"));
+        QVERIFY(backend.loadFromFile(scriptPath));
+
+        // Character name + particle ("경은이") and Transition ("CUT TO:") are ignored;
+        // only "맟춤법" and "wrld" are flagged.
+        QCOMPARE(backend.spellingErrorCount(), 2);
+
+        const QVariantMap koInfo = backend.spellInfoAt(1, 5);
+        QVERIFY(koInfo.value("misspelled").toBool());
+        QCOMPARE(koInfo.value("word").toString(), QString("맟춤법"));
+        QVERIFY(koInfo.value("suggestions").toStringList().contains("맞춤법"));
+
+        // Single-word replacement works and can be undone.
+        backend.replaceSpellWord(1, koInfo.value("start").toInt(), koInfo.value("length").toInt(), "맞춤법");
+        QCOMPARE(backend.spellingErrorCount(), 1);
+        QVERIFY(backend.blockModel()->data(backend.blockModel()->index(1), BlockModel::TextRole).toString().contains("맞춤법"));
+        backend.undo();
+        QCOMPARE(backend.spellingErrorCount(), 2);
+
+        // Auto-fix corrects all misspelled words with suggestions in one undoable step.
+        const int fixed = backend.autoFixAllSpelling();
+        QCOMPARE(fixed, 2);
+        QCOMPARE(backend.spellingErrorCount(), 0);
+        const QString fixedLine = backend.blockModel()->data(backend.blockModel()->index(1), BlockModel::TextRole).toString();
+        QVERIFY(fixedLine.contains("맞춤법"));
+        QVERIFY(fixedLine.contains("world"));
+        backend.undo();
+        QCOMPARE(backend.spellingErrorCount(), 2);
+
+        // Add to user dictionary & ignore word clear errors cleanly.
+        backend.addWordToDictionary("맟춤법");
+        QCOMPARE(backend.spellingErrorCount(), 1);
+        backend.ignoreSpellWord("wrld");
+        QCOMPARE(backend.spellingErrorCount(), 0);
+
+        // Disabling spellcheck hides errors; re-enable for subsequent tests.
+        backend.setSpellCheckEnabled(false);
+        QVERIFY(!backend.spellCheckEnabled());
+        backend.setSpellCheckEnabled(true);
+    }
+
     void sceneNavigatorReordersScenesAndCountsStats() {
         FakeFilePicker picker;
         Backend backend(&picker, Screenplay::FormatStyle::Korean);
@@ -1374,6 +1440,21 @@ private slots:
         clickItem(systemBtn);
         QTRY_VERIFY(!themePopup->property("visible").toBool());
         QCOMPARE(theme.themeMode(), static_cast<int>(Theme::SystemMode));
+
+        // Open Spell check popover in the bottom status bar (left of font size) and toggle it.
+        auto *spellBtn = item(window->contentItem(), "spellCheckBtn");
+        auto *spellPopup = window->findChild<QObject *>("spellCheckPopup");
+        QVERIFY(spellBtn && spellPopup);
+        clickItem(spellBtn);
+        QTRY_VERIFY(spellPopup->property("opened").toBool());
+        auto *spellToggle = item(window->contentItem(), "spellCheckToggle");
+        QVERIFY(spellToggle);
+        clickItem(spellToggle);
+        QVERIFY(!backend.spellCheckEnabled());
+        clickItem(spellToggle);
+        QVERIFY(backend.spellCheckEnabled());
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!spellPopup->property("visible").toBool());
 
         // Open Page Number settings popover, toggle Top/Bottom & start-from-first-page, then dismiss.
         auto *pageNumBtn = item(window->contentItem(), "pageNumberBtn");

@@ -98,6 +98,8 @@ int main(int argc, char *argv[]) {
         return backend.exportPdfToFile(parser.value(exportPdfOption)) ? 0 : 1;
     }
 
+    backend.startSpellChecker();
+
     QQmlApplicationEngine engine;
     QObject::connect(&translator, &Translator::changed, &engine, &QQmlEngine::retranslate);
     engine.rootContext()->setContextProperty("translator", &translator);

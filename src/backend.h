@@ -3,6 +3,7 @@
 #include "filepicker.h"
 #include "screenplay.h"
 #include "screenplayprinter.h"
+#include "spellchecker.h"
 
 #include <QAbstractListModel>
 #include <QObject>
@@ -90,6 +91,11 @@ class Backend : public QObject {
     // Autocomplete suggestions for the active block
     Q_PROPERTY(QStringList suggestions READ suggestions NOTIFY suggestionsChanged)
 
+    // Offline spellcheck state
+    Q_PROPERTY(bool spellCheckEnabled READ spellCheckEnabled WRITE setSpellCheckEnabled NOTIFY spellCheckChanged)
+    Q_PROPERTY(bool spellCheckAvailable READ spellCheckAvailable NOTIFY spellCheckChanged)
+    Q_PROPERTY(int spellingErrorCount READ spellingErrorCount NOTIFY spellCheckChanged)
+
     // Localized status / error message (rebuilt on language switch).
     Q_PROPERTY(QString statusMessage READ statusMessage NOTIFY statusChanged)
     Q_PROPERTY(bool statusIsError READ statusIsError NOTIFY statusChanged)
@@ -142,6 +148,12 @@ public:
     int estimatedMinutes() const { return m_paginated.stats.estimatedMinutes; }
 
     QStringList suggestions() const { return m_suggestions; }
+    bool spellCheckEnabled() const { return m_spellChecker.enabled(); }
+    void setSpellCheckEnabled(bool enabled);
+    bool spellCheckAvailable() const { return m_spellChecker.available(); }
+    int spellingErrorCount() const { return m_spellingErrorCount; }
+    SpellChecker *spellChecker() { return &m_spellChecker; }
+    void startSpellChecker();
     QString statusMessage() const;
     bool statusIsError() const { return m_statusIsError; }
 
@@ -183,7 +195,12 @@ public:
     Q_INVOKABLE void applySuggestion(int index, const QString &suggestion);
     Q_INVOKABLE void dismissSuggestions();
     Q_INVOKABLE void requestFocus(int blockIndex, int cursorPos = -1);
-    Q_INVOKABLE void prepareEditorDocument(QObject *quickTextDoc) const;
+    Q_INVOKABLE void prepareEditorDocument(QObject *quickTextDoc, int blockType = 1);
+    Q_INVOKABLE QVariantMap spellInfoAt(int blockIndex, int cursorPos) const;
+    Q_INVOKABLE void replaceSpellWord(int blockIndex, int start, int length, const QString &replacement);
+    Q_INVOKABLE void addWordToDictionary(const QString &word);
+    Q_INVOKABLE void ignoreSpellWord(const QString &word);
+    Q_INVOKABLE int autoFixAllSpelling();
     Q_INVOKABLE QString lastFilePath() const;
 
     // Undo / Redo
@@ -204,6 +221,7 @@ signals:
     void statsChanged();
     void previewChanged();
     void suggestionsChanged();
+    void spellCheckChanged();
     void statusChanged();
     void focusRequested();
 
@@ -219,9 +237,12 @@ private:
         DialogError,
         FormatKorean,
         FormatHollywood,
+        SpellFixed,
+        SpellNothingToFix,
     };
 
-    void setStatus(StatusKind kind, const QString &arg = {}, bool isError = false);
+    void setStatus(StatusKind kind, const QString &arg = {}, bool isError = false, int count = 0);
+    void recomputeSpellingErrors();
     void pushUndoSnapshot(bool coalesce = false, int editingBlock = -1);
     void syncDocumentFromModel();
     void rebuildDerivedState();
@@ -251,8 +272,12 @@ private:
 
     StatusKind m_statusKind = StatusKind::None;
     QString m_statusArg;
+    int m_statusCount = 0;
     bool m_statusIsError = false;
     QTimer m_statusClearTimer;
+
+    SpellChecker m_spellChecker;
+    int m_spellingErrorCount = 0;
 
     int m_focusRequestId = 0;
     int m_focusRequestBlock = 0;
