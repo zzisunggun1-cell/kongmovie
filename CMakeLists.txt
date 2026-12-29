@@ -126,7 +126,11 @@ enable_testing()
 add_executable(kongmovie_tests tests/kongmovie_tests.cpp src/resources.qrc)
 target_link_libraries(kongmovie_tests PRIVATE kongmovie_core Qt6::Test)
 add_test(NAME kongmovie_tests COMMAND kongmovie_tests)
-set_tests_properties(kongmovie_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
+if(WIN32)
+  set_tests_properties(kongmovie_tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
+else()
+  set_tests_properties(kongmovie_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
+endif()
 
 # `cmake --install build --prefix ~/.local` puts the app in the launcher
 # before it is packaged; a package installs the same files under /usr.

@@ -1,3 +1,4 @@
+#include <cstdio>
 #include <QClipboard>
 #include <QDir>
 #include <QFile>
@@ -197,6 +198,8 @@ class KongMovieTests : public QObject {
 
 private slots:
     void initTestCase() {
+        std::setvbuf(stdout, nullptr, _IONBF, 0);
+        std::setvbuf(stderr, nullptr, _IONBF, 0);
         QStandardPaths::setTestModeEnabled(true);
         QVERIFY(m_settingsDir.isValid());
         // Never touch the user's real config during tests (IniFormat works on both Linux and macOS).
