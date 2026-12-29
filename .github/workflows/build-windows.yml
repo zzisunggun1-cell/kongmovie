@@ -51,15 +51,13 @@ jobs:
             "https://raw.githubusercontent.com/LibreOffice/dictionaries/master/en/en_US.aff" || true
           curl -fsSL -o "$HOME/.local/share/hunspell/en_US.dic" \
             "https://raw.githubusercontent.com/LibreOffice/dictionaries/master/en/en_US.dic" || true
-          KO_ZIP="$(mktemp -t ko_dic).zip"
+          TMP_KO="$(mktemp -d)"
+          KO_ZIP="$TMP_KO/ko.zip"
           if curl -fsSL -o "$KO_ZIP" \
             "https://github.com/spellcheck-ko/hunspell-dict-ko/releases/download/0.7.94/ko-aff-dic-0.7.94.zip"; then
-            TMP_KO="$(mktemp -d)"
-            unzip -q "$KO_ZIP" -d "$TMP_KO"
-            cp -f "$TMP_KO"/ko.aff "$HOME/.local/share/hunspell/ko_KR.aff" 2>/dev/null || \
-              cp -f "$TMP_KO"/*/ko.aff "$HOME/.local/share/hunspell/ko_KR.aff" 2>/dev/null || true
-            cp -f "$TMP_KO"/ko.dic "$HOME/.local/share/hunspell/ko_KR.dic" 2>/dev/null || \
-              cp -f "$TMP_KO"/*/ko.dic "$HOME/.local/share/hunspell/ko_KR.dic" 2>/dev/null || true
+            unzip -q "$KO_ZIP" -d "$TMP_KO/out"
+            find "$TMP_KO/out" -name 'ko.aff' -exec cp -f {} "$HOME/.local/share/hunspell/ko_KR.aff" \;
+            find "$TMP_KO/out" -name 'ko.dic' -exec cp -f {} "$HOME/.local/share/hunspell/ko_KR.dic" \;
           fi
           ls -la "$HOME/.local/share/hunspell"
 
