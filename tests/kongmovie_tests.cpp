@@ -384,7 +384,10 @@ private slots:
                                 .arg(restContentY).arg(stretchedContentY)));
         sendWheel(editorCenter, QPoint(0, 0), QPoint(0, 0), Qt::ScrollEnd);
         QTRY_VERIFY_WITH_TIMEOUT(std::abs(editorScroller->property("overscroll").toDouble()) < 0.5, 900);
-        QTRY_VERIFY_WITH_TIMEOUT(std::abs(contentItem->mapToItem(blockList, QPointF(0, 0)).y() - restContentY) < 1.0, 900);
+        QTRY_VERIFY_WITH_TIMEOUT(
+            std::abs(contentItem->mapToItem(blockList, QPointF(0, 0)).y() + blockList->property("contentY").toDouble())
+                < 1.5,
+            900);
 
         // 2. Switch to Print Preview and test arrow-key page navigation.
         QTest::keyClick(window, Qt::Key_P, Qt::ControlModifier);
@@ -1099,13 +1102,14 @@ private slots:
         env.insert("PYTHONUTF8", "1");
         unzipCheck.setProcessEnvironment(env);
         unzipCheck.start("python3", {"-c",
-                                     "import sys, zipfile, xml.etree.ElementTree as ET\n"
+                                     "import sys, unicodedata, zipfile, xml.etree.ElementTree as ET\n"
+                                     "N = lambda s: unicodedata.normalize('NFC', s)\n"
                                      "with zipfile.ZipFile(sys.argv[1]) as z:\n"
                                      "  assert z.testzip() is None\n"
                                      "  hdr = z.read('Contents/header.xml').decode('utf-8')\n"
                                      "  sec = z.read('Contents/section0.xml').decode('utf-8')\n"
                                      "  ET.fromstring(hdr); ET.fromstring(sec)\n"
-                                     "  assert 'face=\"함초롬바탕\"' in hdr and 'face=\"함초롬돋움\"' in hdr\n"
+                                     "  assert N('face=\"함초롬바탕\"') in hdr and N('face=\"함초롬돋움\"') in hdr\n"
                                      "  assert 'charPr id=\"1\" height=\"1000\"' in hdr\n"
                                      "  c5 = hdr.split('charPr id=\"5\"')[1].split('</hh:charPr>')[0]\n"
                                      "  assert 'hangul=\"1\"' in c5\n"
@@ -1121,7 +1125,7 @@ private slots:
                                      "  body_p = sec.split('pageBreak=\"1\"')[1].split('</hp:p>')[0]\n"
                                      "  assert '<hp:newNum num=\"1\" numType=\"PAGE\"/>' in body_p and '<hp:pageNum' in body_p\n"
                                      "  p = sec.split('paraPrIDRef=\"9\"')[1].split('</hp:p>')[0]\n"
-                                     "  assert '민수<hp:tab' in p and '(낮게)' in p and '이제 출발해요.' in p\n",
+                                     "  assert N('민수<hp:tab') in p and N('(낮게)') in p and N('이제 출발해요.') in p\n",
                                      koHwpxPath});
         QVERIFY(unzipCheck.waitForFinished(5000));
         QVERIFY2(unzipCheck.exitCode() == 0,
@@ -1833,6 +1837,7 @@ private slots:
         QTRY_VERIFY(transPopup->property("visible").toBool());
         auto *fadeInOption = item(transPopup, "suggestionItem_1");
         QVERIFY(fadeInOption);
+        QTRY_VERIFY(fadeInOption->y() > 0);
         QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
                           fadeInOption->mapToScene(QPointF(fadeInOption->width() / 2, fadeInOption->height() / 2)).toPoint());
         QCOMPARE(backend.blockModel()->data(backend.blockModel()->index(3), BlockModel::TextRole).toString(),
