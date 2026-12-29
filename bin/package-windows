@@ -50,7 +50,7 @@ cmake -S "$ROOT" -B "$BUILD_DIR" -G Ninja \
   -DKONGMOVIE_WINDOWS_ICO="$WIN_ICO_CMAKE"
 cmake --build "$BUILD_DIR" --parallel
 
-ctest --test-dir "$BUILD_DIR" --output-on-failure -V
+QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software "$BUILD_DIR/kongmovie_tests.exe" -o -,txt
 
 # 3. Stage portable directory and deploy Qt 6 runtime + QML modules.
 STAGE_DIR="$DIST_DIR/KongMovie-windows-x64"
