@@ -126,7 +126,7 @@ fi
 # 5. Create portable ZIP archive.
 ZIP_OUT="$DIST_DIR/KongMovie-${VERSION}-windows-x64.zip"
 rm -f "$ZIP_OUT"
-python3 - "$STAGE_DIR" "$ZIP_OUT" <<'PY'
+python3 - "$(cygpath -w "$STAGE_DIR")" "$(cygpath -w "$ZIP_OUT")" <<'PY'
 import os, sys, zipfile
 src, dst = sys.argv[1], sys.argv[2]
 root_name = os.path.basename(src.rstrip("/\\"))
@@ -153,12 +153,12 @@ if [[ -n "$ISCC" ]]; then
   if [[ -f "$(dirname "$ISCC")/Languages/Korean.isl" ]]; then
     ISCC_EXTRA+=("/DHasKoreanIsl=1")
   fi
-  "$ISCC" \
+  MSYS2_ARG_CONV_EXCL="/D" "$ISCC" \
     "/DAppVersion=$VERSION" \
     "/DStageDir=$WIN_STAGE" \
     "/DOutputDir=$WIN_DIST" \
     "/DAppIconFile=$WIN_ICO" \
-    "${ISCC_EXTRA[@]}" \
+    ${ISCC_EXTRA[@]+"${ISCC_EXTRA[@]}"} \
     "$WIN_ISS"
   echo "Created Windows installer: $DIST_DIR/KongMovie-${VERSION}-windows-x64-setup.exe"
 else

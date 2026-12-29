@@ -1418,9 +1418,11 @@ private slots:
         QTRY_VERIFY(!backend.dirty());
         QVERIFY(backend.statusMessage().contains("Auto-saved"));
 
-        QFile savedFile(path);
-        QVERIFY(savedFile.open(QIODevice::ReadOnly | QIODevice::Text));
-        QVERIFY(QString::fromUtf8(savedFile.readAll()).contains("자동 저장 테스트 대사입니다."));
+        {
+            QFile savedFile(path);
+            QVERIFY(savedFile.open(QIODevice::ReadOnly | QIODevice::Text));
+            QVERIFY(QString::fromUtf8(savedFile.readAll()).contains("자동 저장 테스트 대사입니다."));
+        }
 
         // Disabling auto-save prevents automatic disk writes and persists in settings.
         backend.setAutoSaveEnabled(false);
