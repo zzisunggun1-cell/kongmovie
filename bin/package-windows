@@ -1,0 +1,152 @@
+#!/usr/bin/env bash
+# Builds KongMovie.exe on Windows (MSYS2 UCRT64), runs the unit test suite,
+# deploys Qt 6 + MinGW/UCRT64 DLLs + offline Hunspell/Kiwi assets, and creates
+# both a portable .zip and an Inno Setup installer .exe.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+BUILD_DIR="${BUILD_DIR:-$ROOT/build-windows}"
+DIST_DIR="${DIST_DIR:-$ROOT/dist}"
+VERSION="$(sed -nE 's/^project\(kongmovie VERSION ([0-9.]+).*/\1/p' "$ROOT/CMakeLists.txt")"
+VERSION="${VERSION:-1.0.0}"
+
+mkdir -p "$BUILD_DIR" "$DIST_DIR"
+
+# 1. Generate multi-resolution KongMovie.ico from share/kongmovie.svg.
+ICO_PATH="$BUILD_DIR/KongMovie.ico"
+PNG_DIR="$BUILD_DIR/ico-pngs"
+rm -rf "$PNG_DIR"
+mkdir -p "$PNG_DIR"
+
+for sz in 16 24 32 48 64 128 256; do
+  rsvg-convert -w "$sz" -h "$sz" "$ROOT/share/kongmovie.svg" -o "$PNG_DIR/${sz}.png"
+done
+
+python3 - "$PNG_DIR" "$ICO_PATH" <<'PY'
+import os, struct, sys
+png_dir, out_ico = sys.argv[1], sys.argv[2]
+sizes = [16, 24, 32, 48, 64, 128, 256]
+images = []
+for sz in sizes:
+    with open(os.path.join(png_dir, f"{sz}.png"), "rb") as f:
+        images.append((sz, f.read()))
+header = struct.pack("<HHH", 0, 1, len(images))
+offset = 6 + 16 * len(images)
+entries = bytearray()
+body = bytearray()
+for sz, data in images:
+    dim = 0 if sz >= 256 else sz
+    entries += struct.pack("<BBBBHHII", dim, dim, 0, 0, 1, 32, len(data), offset)
+    body += data
+    offset += len(data)
+with open(out_ico, "wb") as f:
+    f.write(header + entries + body)
+PY
+
+# 2. Configure, build Release executables, and run unit tests.
+WIN_ICO_CMAKE="$(cygpath -m "$ICO_PATH")"
+cmake -S "$ROOT" -B "$BUILD_DIR" -G Ninja \
+  -DCMAKE_BUILD_TYPE=Release \
+  -DKONGMOVIE_WINDOWS_ICO="$WIN_ICO_CMAKE"
+cmake --build "$BUILD_DIR" --parallel
+
+ctest --test-dir "$BUILD_DIR" --output-on-failure
+
+# 3. Stage portable directory and deploy Qt 6 runtime + QML modules.
+STAGE_DIR="$DIST_DIR/KongMovie-windows-x64"
+rm -rf "$STAGE_DIR"
+mkdir -p "$STAGE_DIR"
+
+cp -f "$BUILD_DIR/KongMovie.exe" "$STAGE_DIR/"
+cp -f "$ROOT/LICENSE" "$STAGE_DIR/LICENSE.txt"
+
+WINDEPLOYQT="$(command -v windeployqt-qt6 || command -v windeployqt6 || command -v windeployqt || true)"
+if [[ -z "$WINDEPLOYQT" ]]; then
+  echo "error: windeployqt-qt6 not found in PATH" >&2
+  exit 1
+fi
+"$WINDEPLOYQT" --release --no-translations --qmldir "$(cygpath -w "$ROOT/src")" "$(cygpath -w "$STAGE_DIR/KongMovie.exe")"
+
+# Copy all required MSYS2 UCRT64 DLL dependencies (libstdc++, libgcc, hunspell, zlib, etc.)
+# transitively for the main executable and all deployed Qt DLLs/plugins.
+PREFIX_BIN="$(dirname "$(command -v gcc)")"
+for pass in 1 2 3; do
+  while IFS= read -r bin; do
+    while IFS= read -r dll; do
+      if [[ -f "$dll" && "$dll" == "$PREFIX_BIN"/* ]]; then
+        base="$(basename "$dll")"
+        if [[ ! -f "$STAGE_DIR/$base" ]]; then
+          cp -f "$dll" "$STAGE_DIR/"
+        fi
+      fi
+    done < <(ldd "$bin" 2>/dev/null | awk '/=>/ {print $3}')
+  done < <(find "$STAGE_DIR" -type f \( -name '*.exe' -o -name '*.dll' \))
+done
+
+# 4. Bundle offline Hunspell dictionaries & Kiwi Windows DLL + spacing model.
+HUNSPELL_SRC="${KONGMOVIE_HUNSPELL_DIR:-$HOME/.local/share/hunspell}"
+if [[ -d "$HUNSPELL_SRC" ]]; then
+  mkdir -p "$STAGE_DIR/hunspell"
+  for f in ko_KR.aff ko_KR.dic en_US.aff en_US.dic; do
+    if [[ -f "$HUNSPELL_SRC/$f" ]]; then
+      cp -f "$HUNSPELL_SRC/$f" "$STAGE_DIR/hunspell/"
+    fi
+  done
+fi
+
+KIWI_DLL_DIR="${KONGMOVIE_KIWI_DIR:-$HOME/.local/lib}"
+if [[ -d "$KIWI_DLL_DIR" ]]; then
+  for dll in "$KIWI_DLL_DIR"/*kiwi*.dll; do
+    if [[ -f "$dll" ]]; then
+      cp -f "$dll" "$STAGE_DIR/"
+    fi
+  done
+fi
+
+KIWI_MODEL_SRC="${KONGMOVIE_KIWI_MODEL_DIR:-$HOME/.local/share/kiwi/models/cong/base}"
+if [[ -d "$KIWI_MODEL_SRC" ]]; then
+  mkdir -p "$STAGE_DIR/kiwi/models/cong/base"
+  cp -R "$KIWI_MODEL_SRC/." "$STAGE_DIR/kiwi/models/cong/base/"
+fi
+
+# 5. Create portable ZIP archive.
+ZIP_OUT="$DIST_DIR/KongMovie-${VERSION}-windows-x64.zip"
+rm -f "$ZIP_OUT"
+python3 - "$STAGE_DIR" "$ZIP_OUT" <<'PY'
+import os, sys, zipfile
+src, dst = sys.argv[1], sys.argv[2]
+root_name = os.path.basename(src.rstrip("/\\"))
+with zipfile.ZipFile(dst, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
+    for base, _, files in os.walk(src):
+        for fn in files:
+            full = os.path.join(base, fn)
+            rel = os.path.relpath(full, src)
+            z.write(full, os.path.join(root_name, rel))
+PY
+echo "Created portable ZIP: $ZIP_OUT"
+
+# 6. Build Inno Setup installer (.exe) if ISCC is available.
+ISCC="$(command -v iscc || command -v ISCC || true)"
+if [[ -z "$ISCC" && -x "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" ]]; then
+  ISCC="/c/Program Files (x86)/Inno Setup 6/ISCC.exe"
+fi
+if [[ -n "$ISCC" ]]; then
+  WIN_STAGE="$(cygpath -w "$STAGE_DIR")"
+  WIN_DIST="$(cygpath -w "$DIST_DIR")"
+  WIN_ICO="$(cygpath -w "$ICO_PATH")"
+  WIN_ISS="$(cygpath -w "$ROOT/share/windows/kongmovie.iss")"
+  ISCC_EXTRA=()
+  if [[ -f "$(dirname "$ISCC")/Languages/Korean.isl" ]]; then
+    ISCC_EXTRA+=("/DHasKoreanIsl=1")
+  fi
+  "$ISCC" \
+    "/DAppVersion=$VERSION" \
+    "/DStageDir=$WIN_STAGE" \
+    "/DOutputDir=$WIN_DIST" \
+    "/DAppIconFile=$WIN_ICO" \
+    "${ISCC_EXTRA[@]}" \
+    "$WIN_ISS"
+  echo "Created Windows installer: $DIST_DIR/KongMovie-${VERSION}-windows-x64-setup.exe"
+else
+  echo "warning: Inno Setup (ISCC.exe) not found; skipping Setup.exe creation"
+fi

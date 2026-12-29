@@ -28,6 +28,7 @@ DictPair findDictionary(const QStringList &names) {
     const QString home = QDir::homePath();
     const QString appDir = QCoreApplication::applicationDirPath();
     const QStringList dirs{
+        appDir + "/hunspell",
         appDir + "/../Resources/hunspell",
         home + "/.local/share/hunspell",
         QStringLiteral("/opt/homebrew/share/hunspell"),
@@ -54,12 +55,18 @@ QString findKiwiLibrary() {
     const QString home = QDir::homePath();
     const QString appDir = QCoreApplication::applicationDirPath();
     const QStringList candidates{
-#ifdef Q_OS_MACOS
+#if defined(Q_OS_MACOS)
         appDir + "/../Frameworks/libkiwi.dylib",
         appDir + "/../Resources/kiwi/libkiwi.dylib",
         home + "/.local/lib/libkiwi.dylib",
         QStringLiteral("/opt/homebrew/lib/libkiwi.dylib"),
         QStringLiteral("/usr/local/lib/libkiwi.dylib"),
+#elif defined(Q_OS_WIN)
+        appDir + "/kiwi.dll",
+        appDir + "/libkiwi.dll",
+        appDir + "/kiwi/kiwi.dll",
+        home + "/.local/lib/kiwi.dll",
+        home + "/.local/lib/libkiwi.dll",
 #else
         home + "/.local/lib/libkiwi.so",
         QStringLiteral("/usr/local/lib/libkiwi.so"),
@@ -77,6 +84,7 @@ QString findKiwiModelDir() {
     const QString home = QDir::homePath();
     const QString appDir = QCoreApplication::applicationDirPath();
     const QStringList candidates{
+        appDir + "/kiwi/models/cong/base",
         appDir + "/../Resources/kiwi/models/cong/base",
         home + "/.local/share/kiwi/models/cong/base",
         home + "/.local/share/kiwi/model",

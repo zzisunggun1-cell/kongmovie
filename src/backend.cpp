@@ -1,7 +1,9 @@
 #include "backend.h"
 #include "hwpxexporter.h"
-#ifdef Q_OS_MACOS
+#if defined(Q_OS_MACOS)
 #include "macosfilepicker.h"
+#elif defined(Q_OS_WIN)
+#include "windowsfilepicker.h"
 #else
 #include "portalfilepicker.h"
 #endif
@@ -518,8 +520,10 @@ bool NoteModel::removeNote(const QString &id) {
 
 Backend::Backend(FilePicker *picker, Screenplay::FormatStyle defaultFormat, QObject *parent)
     : QObject(parent),
-#ifdef Q_OS_MACOS
+#if defined(Q_OS_MACOS)
       m_picker(picker ? picker : new MacOSFilePicker(this)),
+#elif defined(Q_OS_WIN)
+      m_picker(picker ? picker : new WindowsFilePicker(this)),
 #else
       m_picker(picker ? picker : new PortalFilePicker(this)),
 #endif

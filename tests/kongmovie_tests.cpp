@@ -38,10 +38,12 @@ bool write(const QString &path, const QByteArray &contents) {
     return file.open(QIODevice::WriteOnly) && file.write(contents) == contents.size();
 }
 
+#ifndef Q_OS_WIN
 int lines(const QString &path) {
     QFile file(path);
     return file.open(QIODevice::ReadOnly) ? file.readAll().count('\n') : 0;
 }
+#endif
 
 QQuickItem *item(QQuickItem *from, const QString &name) {
     for (auto *child : from->childItems()) {
@@ -53,6 +55,7 @@ QQuickItem *item(QQuickItem *from, const QString &name) {
     return nullptr;
 }
 
+#ifndef Q_OS_WIN
 QString fakeHyprctl(const QString &directory) {
     const QString command = directory + "/hyprctl";
     write(command, "#!/bin/bash\necho >> '" + directory.toUtf8() + "/calls'\ncat '" + directory.toUtf8()
@@ -60,6 +63,7 @@ QString fakeHyprctl(const QString &directory) {
     QFile::setPermissions(command, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
     return command;
 }
+#endif
 
 QJsonObject readCatalog(const QString &path) {
     QFile file(path);
@@ -1580,6 +1584,9 @@ private slots:
     }
 
     void themeAsksHyprlandAgainOnlyWhenItReloads() {
+#ifdef Q_OS_WIN
+        QSKIP("Hyprland IPC is Linux-only");
+#else
         QTemporaryDir dir, hypr;
         const QString command = fakeHyprctl(hypr.path());
         QVERIFY(write(hypr.filePath("response.json"), "{\"int\":4}"));
@@ -1602,9 +1609,13 @@ private slots:
         hyprland->write("oaded>>\n");
         QTRY_COMPARE(theme.radius(), 10);
         QCOMPARE(lines(hypr.filePath("calls")), 3);
+#endif
     }
 
     void themeReachesHyprlandOnceItListens() {
+#ifdef Q_OS_WIN
+        QSKIP("Hyprland IPC is Linux-only");
+#else
         QTemporaryDir dir, hypr;
         const QString command = fakeHyprctl(hypr.path());
         QVERIFY(write(hypr.filePath("response.json"), "{\"int\":4}"));
@@ -1616,6 +1627,7 @@ private slots:
         QVERIFY(events.listen(hypr.filePath("events.sock")));
         QTRY_VERIFY_WITH_TIMEOUT(events.hasPendingConnections(), 5000);
         QTRY_COMPARE(theme.radius(), 8);
+#endif
     }
 
     void translatorFallsBackToEnglish() {

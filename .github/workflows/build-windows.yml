@@ -1,0 +1,107 @@
+name: Build Windows Installer
+
+on:
+  push:
+    branches: [master, main]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Setup MSYS2 UCRT64 toolchain and Qt 6
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-pkgconf
+            mingw-w64-ucrt-x86_64-qt6-base
+            mingw-w64-ucrt-x86_64-qt6-declarative
+            mingw-w64-ucrt-x86_64-qt6-shadertools
+            mingw-w64-ucrt-x86_64-qt6-svg
+            mingw-w64-ucrt-x86_64-qt6-tools
+            mingw-w64-ucrt-x86_64-hunspell
+            mingw-w64-ucrt-x86_64-zlib
+            mingw-w64-ucrt-x86_64-librsvg
+            mingw-w64-ucrt-x86_64-python
+            unzip
+
+      - name: Fetch offline Korean & English Hunspell dictionaries
+        run: |
+          mkdir -p "$HOME/.local/share/hunspell"
+          curl -fsSL -o "$HOME/.local/share/hunspell/en_US.aff" \
+            "https://raw.githubusercontent.com/LibreOffice/dictionaries/master/en/en_US.aff" || true
+          curl -fsSL -o "$HOME/.local/share/hunspell/en_US.dic" \
+            "https://raw.githubusercontent.com/LibreOffice/dictionaries/master/en/en_US.dic" || true
+          KO_ZIP="$(mktemp -t ko_dic).zip"
+          if curl -fsSL -o "$KO_ZIP" \
+            "https://github.com/spellcheck-ko/hunspell-dict-ko/releases/download/0.7.94/ko-aff-dic-0.7.94.zip"; then
+            TMP_KO="$(mktemp -d)"
+            unzip -q "$KO_ZIP" -d "$TMP_KO"
+            cp -f "$TMP_KO"/ko.aff "$HOME/.local/share/hunspell/ko_KR.aff" 2>/dev/null || \
+              cp -f "$TMP_KO"/*/ko.aff "$HOME/.local/share/hunspell/ko_KR.aff" 2>/dev/null || true
+            cp -f "$TMP_KO"/ko.dic "$HOME/.local/share/hunspell/ko_KR.dic" 2>/dev/null || \
+              cp -f "$TMP_KO"/*/ko.dic "$HOME/.local/share/hunspell/ko_KR.dic" 2>/dev/null || true
+          fi
+          ls -la "$HOME/.local/share/hunspell"
+
+      - name: Fetch Kiwi Windows x64 DLL & Korean spacing model
+        run: |
+          mkdir -p "$HOME/.local/lib" "$HOME/.local/share/kiwi/models/cong/base"
+          TMP_KIWI="$(mktemp -d)"
+          if curl -fsSL -o "$TMP_KIWI/kiwi_win.zip" \
+            "https://github.com/bab2min/Kiwi/releases/download/v0.26.0/kiwi_win_x64_v0.26.0.zip"; then
+            unzip -q "$TMP_KIWI/kiwi_win.zip" -d "$TMP_KIWI/lib"
+            find "$TMP_KIWI/lib" -iname '*kiwi*.dll' -exec cp -f {} "$HOME/.local/lib/" \;
+          fi
+          if curl -fsSL -o "$TMP_KIWI/kiwi_model.tgz" \
+            "https://github.com/bab2min/Kiwi/releases/download/v0.26.0/kiwi_model_v0.26.0_base.tgz"; then
+            tar -xzf "$TMP_KIWI/kiwi_model.tgz" -C "$TMP_KIWI"
+            MDL_DIR="$(find "$TMP_KIWI" -name 'cong.mdl' -exec dirname {} \; | head -n 1 || true)"
+            if [[ -n "$MDL_DIR" ]]; then
+              cp -R "$MDL_DIR/." "$HOME/.local/share/kiwi/models/cong/base/"
+            fi
+          fi
+          ls -la "$HOME/.local/lib" "$HOME/.local/share/kiwi/models/cong/base"
+
+      - name: Build, test, and package Windows installer & portable ZIP
+        run: |
+          chmod +x bin/package-windows
+          ./bin/package-windows
+          ls -lh dist/*.exe dist/*.zip
+
+      - name: Upload Windows artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: KongMovie-windows-x64
+          path: |
+            dist/*-windows-x64-setup.exe
+            dist/*-windows-x64.zip
+          if-no-files-found: error
+
+      - name: Attach Windows installers to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v') || contains(github.event.head_commit.message, '[release-v1.0.0]')
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || 'v1.0.0' }}
+          files: |
+            dist/*-windows-x64-setup.exe
+            dist/*-windows-x64.zip

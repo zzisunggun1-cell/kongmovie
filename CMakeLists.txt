@@ -28,12 +28,22 @@ list(REMOVE_ITEM kongmovie_sources ${CMAKE_SOURCE_DIR}/src/main.cpp)
 if(APPLE)
   list(REMOVE_ITEM kongmovie_sources
     ${CMAKE_SOURCE_DIR}/src/portalfilepicker.cpp
-    ${CMAKE_SOURCE_DIR}/src/portalfilepicker.h)
+    ${CMAKE_SOURCE_DIR}/src/portalfilepicker.h
+    ${CMAKE_SOURCE_DIR}/src/windowsfilepicker.cpp
+    ${CMAKE_SOURCE_DIR}/src/windowsfilepicker.h)
   list(APPEND kongmovie_sources ${CMAKE_SOURCE_DIR}/src/macosfilepicker.mm)
   set_source_files_properties(${CMAKE_SOURCE_DIR}/src/macosfilepicker.mm PROPERTIES
     COMPILE_OPTIONS "-fobjc-arc")
+elseif(WIN32)
+  list(REMOVE_ITEM kongmovie_sources
+    ${CMAKE_SOURCE_DIR}/src/portalfilepicker.cpp
+    ${CMAKE_SOURCE_DIR}/src/portalfilepicker.h
+    ${CMAKE_SOURCE_DIR}/src/macosfilepicker.h)
 else()
-  list(REMOVE_ITEM kongmovie_sources ${CMAKE_SOURCE_DIR}/src/macosfilepicker.h)
+  list(REMOVE_ITEM kongmovie_sources
+    ${CMAKE_SOURCE_DIR}/src/macosfilepicker.h
+    ${CMAKE_SOURCE_DIR}/src/windowsfilepicker.cpp
+    ${CMAKE_SOURCE_DIR}/src/windowsfilepicker.h)
 endif()
 
 add_library(kongmovie_core STATIC ${kongmovie_sources})
@@ -44,6 +54,8 @@ if(UNIX AND NOT APPLE)
   target_link_libraries(kongmovie_core PUBLIC Qt6::DBus)
 elseif(APPLE)
   target_link_libraries(kongmovie_core PUBLIC "-framework AppKit" "-framework UniformTypeIdentifiers")
+elseif(WIN32)
+  target_link_libraries(kongmovie_core PUBLIC ole32 uuid shell32)
 endif()
 
 if(UNIX AND NOT APPLE)
@@ -77,7 +89,11 @@ if(ZLIB_FOUND)
   target_link_libraries(kongmovie_core PUBLIC ZLIB::ZLIB)
   target_compile_definitions(kongmovie_core PRIVATE KONGMOVIE_HAVE_ZLIB=1)
 endif()
-target_compile_options(kongmovie_core PUBLIC -Wall -Wextra)
+if(MSVC)
+  target_compile_options(kongmovie_core PUBLIC /W3 /utf-8)
+else()
+  target_compile_options(kongmovie_core PUBLIC -Wall -Wextra)
+endif()
 
 if(APPLE)
   set(KONGMOVIE_BUNDLE_SOURCES src/main.cpp src/resources.qrc)
@@ -90,6 +106,16 @@ if(APPLE)
   set_target_properties(kongmovie PROPERTIES
     OUTPUT_NAME "KongMovie"
     MACOSX_BUNDLE_INFO_PLIST "${CMAKE_SOURCE_DIR}/share/macos/Info.plist.in")
+elseif(WIN32)
+  set(KONGMOVIE_WIN_SOURCES src/main.cpp src/resources.qrc)
+  if(KONGMOVIE_WINDOWS_ICO AND EXISTS "${KONGMOVIE_WINDOWS_ICO}")
+    file(TO_CMAKE_PATH "${KONGMOVIE_WINDOWS_ICO}" KONGMOVIE_WIN_ICO_PATH)
+    set(KONGMOVIE_WIN_RC "${CMAKE_BINARY_DIR}/kongmovie.rc")
+    file(WRITE "${KONGMOVIE_WIN_RC}" "IDI_ICON1 ICON \"${KONGMOVIE_WIN_ICO_PATH}\"\n")
+    list(APPEND KONGMOVIE_WIN_SOURCES "${KONGMOVIE_WIN_RC}")
+  endif()
+  add_executable(kongmovie WIN32 ${KONGMOVIE_WIN_SOURCES})
+  set_target_properties(kongmovie PROPERTIES OUTPUT_NAME "KongMovie")
 else()
   add_executable(kongmovie src/main.cpp src/resources.qrc)
 endif()
@@ -107,6 +133,8 @@ set_tests_properties(kongmovie_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offs
 include(GNUInstallDirs)
 if(APPLE)
   install(TARGETS kongmovie BUNDLE DESTINATION .)
+elseif(WIN32)
+  install(TARGETS kongmovie RUNTIME DESTINATION .)
 else()
   install(TARGETS kongmovie RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
   install(FILES share/kongmovie.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
