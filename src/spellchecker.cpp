@@ -30,6 +30,8 @@ DictPair findDictionary(const QStringList &names) {
     const QStringList dirs{
         appDir + "/hunspell",
         appDir + "/../Resources/hunspell",
+        appDir + "/../share/hunspell",
+        appDir + "/../share/kongmovie/hunspell",
         home + "/.local/share/hunspell",
         QStringLiteral("/opt/homebrew/share/hunspell"),
         QStringLiteral("/usr/local/share/hunspell"),
@@ -68,6 +70,8 @@ QString findKiwiLibrary() {
         home + "/.local/lib/kiwi.dll",
         home + "/.local/lib/libkiwi.dll",
 #else
+        appDir + "/../lib/libkiwi.so",
+        appDir + "/../lib/kongmovie/libkiwi.so",
         home + "/.local/lib/libkiwi.so",
         QStringLiteral("/usr/local/lib/libkiwi.so"),
         QStringLiteral("/usr/lib/libkiwi.so"),
@@ -86,6 +90,8 @@ QString findKiwiModelDir() {
     const QStringList candidates{
         appDir + "/kiwi/models/cong/base",
         appDir + "/../Resources/kiwi/models/cong/base",
+        appDir + "/../share/kiwi/models/cong/base",
+        appDir + "/../share/kongmovie/kiwi/models/cong/base",
         home + "/.local/share/kiwi/models/cong/base",
         home + "/.local/share/kiwi/model",
         QStringLiteral("/opt/homebrew/share/kiwi/models/cong/base"),

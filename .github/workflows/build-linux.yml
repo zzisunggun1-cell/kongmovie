@@ -1,0 +1,118 @@
+name: Build Linux Installers
+
+on:
+  push:
+    branches: [master, main]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: linux-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-linux:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      startsWith(github.ref, 'refs/tags/v') ||
+      contains(github.event.head_commit.message, '[release-linux-v1.0.0]')
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential cmake ninja-build pkg-config \
+            libhunspell-dev zlib1g-dev libwayland-dev \
+            libgl1-mesa-dev libxkbcommon-dev libdbus-1-dev \
+            libegl1 libopengl0 libxcb-cursor0 libxcb-icccm4 libxcb-image0 \
+            libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 libxcb-shape0 \
+            libxcb-xfixes0 libxcb-xinerama0 libxcb-xkb1 libxkbcommon-x11-0 \
+            librsvg2-bin fonts-noto-cjk fonts-liberation desktop-file-utils \
+            curl unzip tar patchelf file dpkg-dev
+
+      - name: Install Qt 6.8
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: "6.8.3"
+          host: "linux"
+          target: "desktop"
+          arch: "linux_gcc_64"
+          modules: "qtshadertools"
+
+      - name: Fetch offline Korean & English Hunspell dictionaries
+        run: |
+          mkdir -p "$HOME/.local/share/hunspell"
+          curl -fsSL -o "$HOME/.local/share/hunspell/en_US.aff" \
+            "https://raw.githubusercontent.com/LibreOffice/dictionaries/master/en/en_US.aff" || true
+          curl -fsSL -o "$HOME/.local/share/hunspell/en_US.dic" \
+            "https://raw.githubusercontent.com/LibreOffice/dictionaries/master/en/en_US.dic" || true
+          TMP_KO="$(mktemp -d)"
+          KO_ZIP="$TMP_KO/ko.zip"
+          if curl -fsSL -o "$KO_ZIP" \
+            "https://github.com/spellcheck-ko/hunspell-dict-ko/releases/download/0.7.94/ko-aff-dic-0.7.94.zip"; then
+            unzip -q "$KO_ZIP" -d "$TMP_KO/out"
+            find "$TMP_KO/out" -name 'ko.aff' -exec cp -f {} "$HOME/.local/share/hunspell/ko_KR.aff" \;
+            find "$TMP_KO/out" -name 'ko.dic' -exec cp -f {} "$HOME/.local/share/hunspell/ko_KR.dic" \;
+          fi
+          ls -la "$HOME/.local/share/hunspell"
+
+      - name: Fetch Kiwi Linux x86_64 library & Korean spacing model
+        run: |
+          mkdir -p "$HOME/.local/lib" "$HOME/.local/share/kiwi/models/cong/base"
+          TMP_KIWI="$(mktemp -d)"
+          if curl -fsSL -o "$TMP_KIWI/kiwi_lnx.tgz" \
+            "https://github.com/bab2min/Kiwi/releases/download/v0.26.0/kiwi_lnx_x86_64_v0.26.0.tgz"; then
+            tar -xzf "$TMP_KIWI/kiwi_lnx.tgz" -C "$TMP_KIWI"
+            find "$TMP_KIWI" -name 'libkiwi.so*' -exec cp -a {} "$HOME/.local/lib/" \;
+          fi
+          if curl -fsSL -o "$TMP_KIWI/kiwi_model.tgz" \
+            "https://github.com/bab2min/Kiwi/releases/download/v0.26.0/kiwi_model_v0.26.0_base.tgz"; then
+            tar -xzf "$TMP_KIWI/kiwi_model.tgz" -C "$TMP_KIWI"
+            MDL_DIR="$(find "$TMP_KIWI" -name 'cong.mdl' -exec dirname {} \; | head -n 1 || true)"
+            if [[ -n "$MDL_DIR" ]]; then
+              cp -R "$MDL_DIR/." "$HOME/.local/share/kiwi/models/cong/base/"
+            fi
+          fi
+          ls -la "$HOME/.local/lib" "$HOME/.local/share/kiwi/models/cong/base"
+
+      - name: Download linuxdeploy & Qt plugin
+        run: |
+          mkdir -p "$HOME/.local/bin"
+          curl -fsSL -o "$HOME/.local/bin/linuxdeploy-x86_64.AppImage" \
+            "https://github.com/linuxdeploy/linuxdeploy/releases/download/1-alpha-20251107-1/linuxdeploy-x86_64.AppImage"
+          curl -fsSL -o "$HOME/.local/bin/linuxdeploy-plugin-qt-x86_64.AppImage" \
+            "https://github.com/linuxdeploy/linuxdeploy-plugin-qt/releases/download/1-alpha-20250213-1/linuxdeploy-plugin-qt-x86_64.AppImage"
+          chmod +x "$HOME/.local/bin/linuxdeploy-x86_64.AppImage" \
+            "$HOME/.local/bin/linuxdeploy-plugin-qt-x86_64.AppImage"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Build, test, and package Linux AppImage & .deb
+        run: |
+          chmod +x bin/package-linux
+          ./bin/package-linux
+          ls -lh dist/*.AppImage dist/*.deb
+
+      - name: Upload Linux artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: KongMovie-linux-x86_64
+          path: |
+            dist/*-linux-x86_64.AppImage
+            dist/*_amd64.deb
+          if-no-files-found: error
+
+      - name: Attach Linux installers to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v') || contains(github.event.head_commit.message, '[release-linux-v1.0.0]')
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || 'v1.0.0' }}
+          files: |
+            dist/*-linux-x86_64.AppImage
+            dist/*_amd64.deb

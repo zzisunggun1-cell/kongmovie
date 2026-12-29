@@ -1,0 +1,141 @@
+#!/usr/bin/env bash
+# Builds KongMovie on Linux (x86_64), runs the full unit test suite, deploys
+# Qt 6 + offline Hunspell/Kiwi assets via linuxdeploy, and creates both a
+# universal AppImage and a self-contained Debian/Ubuntu .deb package.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+BUILD_DIR="${BUILD_DIR:-$ROOT/build-linux}"
+DIST_DIR="${DIST_DIR:-$ROOT/dist}"
+VERSION="$(sed -nE 's/^project\(kongmovie VERSION ([0-9.]+).*/\1/p' "$ROOT/CMakeLists.txt")"
+VERSION="${VERSION:-1.0.0}"
+
+mkdir -p "$BUILD_DIR" "$DIST_DIR"
+
+# 1. Configure, build Release executables, and run unit tests.
+CMAKE_EXTRA=()
+if [[ -n "${Qt6_DIR:-}" ]]; then
+  CMAKE_EXTRA+=("-DCMAKE_PREFIX_PATH=${Qt6_DIR}")
+fi
+
+cmake -S "$ROOT" -B "$BUILD_DIR" -G Ninja \
+  -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_INSTALL_PREFIX=/usr \
+  ${CMAKE_EXTRA[@]+"${CMAKE_EXTRA[@]}"}
+cmake --build "$BUILD_DIR" --parallel
+
+ctest --test-dir "$BUILD_DIR" --output-on-failure -V
+
+# 2. Stage AppDir.
+APPDIR="$BUILD_DIR/AppDir"
+rm -rf "$APPDIR"
+DESTDIR="$APPDIR" cmake --install "$BUILD_DIR" --prefix /usr
+
+# Provide a 256x256 PNG icon in addition to scalable SVG for broad desktop/AppImage support.
+mkdir -p "$APPDIR/usr/share/icons/hicolor/256x256/apps"
+rsvg-convert -w 256 -h 256 "$ROOT/share/kongmovie.svg" \
+  -o "$APPDIR/usr/share/icons/hicolor/256x256/apps/kongmovie.png"
+
+# 3. Bundle offline Hunspell dictionaries & Kiwi Linux x86_64 shared library + spacing model.
+HUNSPELL_SRC="${KONGMOVIE_HUNSPELL_DIR:-$HOME/.local/share/hunspell}"
+if [[ -d "$HUNSPELL_SRC" ]]; then
+  mkdir -p "$APPDIR/usr/share/hunspell"
+  for f in ko_KR.aff ko_KR.dic en_US.aff en_US.dic; do
+    if [[ -f "$HUNSPELL_SRC/$f" ]]; then
+      cp -f "$HUNSPELL_SRC/$f" "$APPDIR/usr/share/hunspell/"
+    fi
+  done
+fi
+
+KIWI_LIB_DIR="${KONGMOVIE_KIWI_DIR:-$HOME/.local/lib}"
+if [[ -d "$KIWI_LIB_DIR" ]]; then
+  mkdir -p "$APPDIR/usr/lib"
+  for so in "$KIWI_LIB_DIR"/libkiwi.so*; do
+    if [[ -e "$so" ]]; then
+      cp -a "$so" "$APPDIR/usr/lib/"
+    fi
+  done
+fi
+
+KIWI_MODEL_SRC="${KONGMOVIE_KIWI_MODEL_DIR:-$HOME/.local/share/kiwi/models/cong/base}"
+if [[ -d "$KIWI_MODEL_SRC" ]]; then
+  mkdir -p "$APPDIR/usr/share/kiwi/models/cong/base"
+  cp -R "$KIWI_MODEL_SRC/." "$APPDIR/usr/share/kiwi/models/cong/base/"
+fi
+
+# 4. Deploy Qt 6 runtime, QML modules, and shared libraries via linuxdeploy + qt plugin.
+LINUXDEPLOY="${LINUXDEPLOY:-$(command -v linuxdeploy-x86_64.AppImage || command -v linuxdeploy || true)}"
+if [[ -z "$LINUXDEPLOY" ]]; then
+  echo "error: linuxdeploy not found in PATH or LINUXDEPLOY env" >&2
+  exit 1
+fi
+
+export APPIMAGE_EXTRACT_AND_RUN=1
+export QMAKE="${QMAKE:-$(command -v qmake6 || command -v qmake)}"
+export QML_SOURCES_PATHS="$ROOT/src"
+export EXTRA_QT_PLUGINS="svg;iconengines;imageformats;platforms;wayland-shell-integration;wayland-decoration-client;wayland-graphics-integration-client"
+export NO_STRIP=1
+export VERSION
+export OUTPUT="$DIST_DIR/KongMovie-${VERSION}-linux-x86_64.AppImage"
+
+rm -f "$OUTPUT"
+"$LINUXDEPLOY" --appimage-extract-and-run \
+  --appdir "$APPDIR" \
+  --executable "$APPDIR/usr/bin/kongmovie" \
+  --desktop-file "$APPDIR/usr/share/applications/kongmovie.desktop" \
+  --icon-file "$APPDIR/usr/share/icons/hicolor/256x256/apps/kongmovie.png" \
+  --plugin qt \
+  --output appimage
+
+chmod +x "$OUTPUT"
+echo "Created Linux AppImage: $OUTPUT"
+
+# 5. Package a self-contained Debian/Ubuntu .deb installing into /opt/kongmovie.
+DEB_ROOT="$BUILD_DIR/deb-pkg"
+rm -rf "$DEB_ROOT"
+mkdir -p \
+  "$DEB_ROOT/DEBIAN" \
+  "$DEB_ROOT/opt/kongmovie" \
+  "$DEB_ROOT/usr/bin" \
+  "$DEB_ROOT/usr/share/applications" \
+  "$DEB_ROOT/usr/share/icons/hicolor/scalable/apps" \
+  "$DEB_ROOT/usr/share/icons/hicolor/256x256/apps" \
+  "$DEB_ROOT/usr/share/licenses/kongmovie"
+
+cp -a "$APPDIR/usr/." "$DEB_ROOT/opt/kongmovie/"
+cp -f "$APPDIR/usr/share/applications/kongmovie.desktop" "$DEB_ROOT/usr/share/applications/"
+cp -f "$ROOT/share/kongmovie.svg" "$DEB_ROOT/usr/share/icons/hicolor/scalable/apps/"
+cp -f "$APPDIR/usr/share/icons/hicolor/256x256/apps/kongmovie.png" "$DEB_ROOT/usr/share/icons/hicolor/256x256/apps/"
+cp -f "$ROOT/LICENSE" "$DEB_ROOT/usr/share/licenses/kongmovie/LICENSE"
+
+cat > "$DEB_ROOT/usr/bin/kongmovie" <<'SH'
+#!/bin/sh
+export LD_LIBRARY_PATH="/opt/kongmovie/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+export QT_PLUGIN_PATH="/opt/kongmovie/plugins"
+export QML2_IMPORT_PATH="/opt/kongmovie/qml"
+export QML_IMPORT_PATH="/opt/kongmovie/qml"
+exec /opt/kongmovie/bin/kongmovie "$@"
+SH
+chmod 755 "$DEB_ROOT/usr/bin/kongmovie"
+
+INSTALLED_KB="$(du -sk "$DEB_ROOT/opt" "$DEB_ROOT/usr" | awk '{s+=$1} END {print s}')"
+cat > "$DEB_ROOT/DEBIAN/control" <<EOF
+Package: kongmovie
+Version: ${VERSION}
+Section: editors
+Priority: optional
+Architecture: amd64
+Installed-Size: ${INSTALLED_KB}
+Depends: libc6 (>= 2.38), libgl1, libegl1, libdbus-1-3, libfontconfig1, libfreetype6, libxkbcommon0
+Maintainer: KongMovie <noreply@github.com>
+Description: Screenplay writer for US and Korean film script formats
+ KongMovie is a desktop screenplay editor inspired by Final Draft, supporting
+ both US (Hollywood) and Korean screenplay formats with Fountain storage,
+ corkboard notes, synopsis editor, offline Korean/English spell & spacing
+ checking, and PDF / HWPX export.
+EOF
+
+DEB_OUT="$DIST_DIR/kongmovie_${VERSION}_amd64.deb"
+rm -f "$DEB_OUT"
+dpkg-deb --root-owner-group --build "$DEB_ROOT" "$DEB_OUT"
+echo "Created Debian/Ubuntu package: $DEB_OUT"

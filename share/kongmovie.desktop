@@ -2,12 +2,8 @@
 Type=Application
 Name=KongMovie
 Name[ko]=콩무비
-Name[da]=KongMovie
-Name[ar]=كونغ موفي
-Comment=Write screenplays in Hollywood or Korean format and export PDF
-Comment[ko]=할리우드·한국식 시나리오를 작성하고 PDF로 내보냅니다
-Comment[da]=Skriv manuskripter i Hollywood- eller koreansk format og eksporter PDF
-Comment[ar]=اكتب السيناريوهات بالتنسيق الهوليوودي أو الكوري وصدّر PDF
+Comment=Write screenplays in US or Korean format and export PDF/HWPX
+Comment[ko]=미국식·한국식 시나리오를 작성하고 PDF·HWPX로 내보냅니다
 Exec=kongmovie %f
 Icon=kongmovie
 Terminal=false
