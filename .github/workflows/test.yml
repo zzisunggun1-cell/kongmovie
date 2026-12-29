@@ -25,8 +25,9 @@ jobs:
 
       - name: Install the package's dependencies
         run: |
-          pacman -S --noconfirm --needed base-devel cmake dbus pkgconf \
-            qt6-base qt6-declarative qt6-svg hunspell zlib wayland
+          pacman -S --noconfirm --needed base-devel cmake dbus pkgconf python \
+            qt6-base qt6-declarative qt6-svg hunspell zlib wayland \
+            noto-fonts-cjk ttf-liberation
 
       - name: Set up a user and a locale like a desktop's
         # Root can read any file, so tests about unreadable ones need an ordinary user, with a second group for tests that change a file's group; and the container generates no locale.

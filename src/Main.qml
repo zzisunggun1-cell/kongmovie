@@ -1032,6 +1032,9 @@ ApplicationWindow {
                                 objectName: "findBar"
                                 Layout.fillWidth: true
                                 Layout.preferredHeight: findBarCol.implicitHeight + 12
+                                Layout.minimumHeight: findBarCol.implicitHeight + 12
+                                z: 10
+                                clip: true
                                 visible: win.findBarOpen
                                 color: win.chromeColor
 

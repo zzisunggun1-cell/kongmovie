@@ -195,7 +195,9 @@ private slots:
     void initTestCase() {
         QStandardPaths::setTestModeEnabled(true);
         QVERIFY(m_settingsDir.isValid());
-        // Never touch the user's real ~/.config/kongmovie/kongmovie.conf during tests.
+        // Never touch the user's real config during tests (IniFormat works on both Linux and macOS).
+        QSettings::setDefaultFormat(QSettings::IniFormat);
+        QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, m_settingsDir.path());
         QSettings::setPath(QSettings::NativeFormat, QSettings::UserScope, m_settingsDir.path());
         QQuickStyle::setStyle("Material");
         qmlRegisterType<ScreenplayPagePreview>("KongMovie", 1, 0, "ScreenplayPagePreview");
@@ -1073,6 +1075,8 @@ private slots:
                       "이제 출발해요.\n\n"
                       "CUT TO:\n"));
         QVERIFY(backend.loadFromFile(koFountain));
+        backend.resetFontSize();
+        backend.setPageNumberFromFirst(true);
 
         const QString koHwpxPath = dir.filePath("ko.hwpx");
         QVERIFY(backend.exportHwpxToFile(koHwpxPath));
@@ -1091,6 +1095,9 @@ private slots:
         // Verify Korean HWPX pairs Character + inline Parenthetical + Dialogue in
         // a single hanging-indent paragraph with tab stop (matching Korean PDF 1:1).
         QProcess unzipCheck;
+        QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+        env.insert("PYTHONUTF8", "1");
+        unzipCheck.setProcessEnvironment(env);
         unzipCheck.start("python3", {"-c",
                                      "import sys, zipfile, xml.etree.ElementTree as ET\n"
                                      "with zipfile.ZipFile(sys.argv[1]) as z:\n"
@@ -1117,7 +1124,11 @@ private slots:
                                      "  assert '민수<hp:tab' in p and '(낮게)' in p and '이제 출발해요.' in p\n",
                                      koHwpxPath});
         QVERIFY(unzipCheck.waitForFinished(5000));
-        QCOMPARE(unzipCheck.exitCode(), 0);
+        QVERIFY2(unzipCheck.exitCode() == 0,
+                 qPrintable(QString("python3 exit=%1 stderr=%2 stdout=%3")
+                                .arg(unzipCheck.exitCode())
+                                .arg(QString::fromUtf8(unzipCheck.readAllStandardError()))
+                                .arg(QString::fromUtf8(unzipCheck.readAllStandardOutput()))));
 
         // Hollywood format export also succeeds via dialog picker & appends .hwpx.
         backend.setFormat(static_cast<int>(Screenplay::FormatStyle::Hollywood));
@@ -2134,10 +2145,12 @@ private slots:
         QVERIFY(findBar && findInput && replaceInput && replaceAllBtn && autoSaveBtn);
         QVERIFY(!findBar->isVisible());
         QTest::keyClick(window, Qt::Key_H, Qt::ControlModifier);
-        QTRY_VERIFY(findBar->isVisible());
+        QTRY_VERIFY(findBar->isVisible() && findBar->height() >= 60);
         QTRY_VERIFY(findInput->property("activeFocus").toBool());
         typeText("STUDIO");
         QTRY_VERIFY(backend.findMatchCount() >= 1);
+        QTRY_VERIFY(replaceInput->isVisible() && replaceInput->width() > 40 && replaceInput->height() > 10
+                    && replaceInput->mapToScene(QPointF(0, 0)).y() > findInput->mapToScene(QPointF(0, 0)).y());
         clickItem(replaceInput);
         QTRY_VERIFY(replaceInput->property("activeFocus").toBool());
         typeText("OFFICE");
