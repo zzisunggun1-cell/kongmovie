@@ -2,6 +2,7 @@
 // Hollywood and Korean film script formats with Fountain storage and PDF export.
 
 #include <QCommandLineParser>
+#include <QCoreApplication>
 #include <QFileInfo>
 #include <QFileOpenEvent>
 #include <QGuiApplication>
@@ -10,10 +11,19 @@
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QQmlEngine>
+#include <QQmlError>
 #include <QQuickStyle>
 #include <QQuickWindow>
 #include <QTimer>
 #include <QUrl>
+
+#ifdef Q_OS_WIN
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <string>
+#include <windows.h>
+#endif
 
 #include "backend.h"
 #include "screenplayprinter.h"
@@ -136,13 +146,31 @@ int main(int argc, char *argv[]) {
     backend.startSpellChecker();
 
     QQmlApplicationEngine engine;
+#ifdef Q_OS_WIN
+    engine.addImportPath(QCoreApplication::applicationDirPath() + QStringLiteral("/qml"));
+#endif
+    QStringList qmlErrors;
+    QObject::connect(&engine, &QQmlEngine::warnings, &app, [&](const QList<QQmlError> &warnings) {
+        for (const auto &w : warnings)
+            qmlErrors << w.toString();
+    });
     QObject::connect(&translator, &Translator::changed, &engine, &QQmlEngine::retranslate);
     engine.rootContext()->setContextProperty("translator", &translator);
     engine.rootContext()->setContextProperty("theme", &theme);
     engine.rootContext()->setContextProperty("backend", &backend);
     engine.load(QUrl("qrc:/Main.qml"));
-    if (engine.rootObjects().isEmpty())
+    if (engine.rootObjects().isEmpty()) {
+#ifdef Q_OS_WIN
+        if (qEnvironmentVariableIsEmpty("OMARCHY_LOOK_SCREENSHOT")) {
+            const QString msg = qmlErrors.isEmpty()
+                                    ? QStringLiteral("Failed to load KongMovie user interface (Main.qml).")
+                                    : qmlErrors.join(QStringLiteral("\n"));
+            const std::wstring wMsg = msg.toStdWString();
+            MessageBoxW(nullptr, wMsg.c_str(), L"KongMovie", MB_OK | MB_ICONERROR);
+        }
+#endif
         return 1;
+    }
 
     // `omarchy agent look app` runs the app offscreen with these set, to see
     // the window without a display: size it to OMARCHY_LOOK_SIZE when given,

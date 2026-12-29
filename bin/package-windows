@@ -97,6 +97,18 @@ for pass in 1 2 3; do
   done < <(find "$STAGE_DIR" -type f \( -name '*.exe' -o -name '*.dll' \))
 done
 
+# Write qt.conf next to KongMovie.exe: MSYS2 Qt6 defaults to ../share/qt6/{plugins,qml}
+# relative to the executable, so without qt.conf a standalone Windows install cannot find
+# ./platforms or ./qml and exits immediately before showing a window.
+cat > "$STAGE_DIR/qt.conf" <<'EOF'
+[Paths]
+Prefix = .
+Plugins = .
+Imports = qml
+Qml2Imports = qml
+QmlImports = qml
+EOF
+
 # 4. Bundle offline Hunspell dictionaries & Kiwi Windows DLL + spacing model.
 HUNSPELL_SRC="${KONGMOVIE_HUNSPELL_DIR:-$HOME/.local/share/hunspell}"
 if [[ -d "$HUNSPELL_SRC" ]]; then
@@ -122,6 +134,29 @@ if [[ -d "$KIWI_MODEL_SRC" ]]; then
   mkdir -p "$STAGE_DIR/kiwi/models/cong/base"
   cp -R "$KIWI_MODEL_SRC/." "$STAGE_DIR/kiwi/models/cong/base/"
 fi
+
+# 4b. Clean-environment smoke test: launch the staged KongMovie.exe WITHOUT MSYS2 on PATH
+# to prove all DLLs, plugins, QML modules, and qt.conf load cleanly on a standalone Windows PC.
+SMOKE_PNG="$BUILD_DIR/smoke.png"
+rm -f "$SMOKE_PNG"
+env -i \
+  SYSTEMROOT="${SYSTEMROOT:-C:\\Windows}" \
+  WINDIR="${WINDIR:-C:\\Windows}" \
+  USERPROFILE="${USERPROFILE:-C:\\Users\\Public}" \
+  APPDATA="${APPDATA:-C:\\Users\\Public\\AppData\\Roaming}" \
+  LOCALAPPDATA="${LOCALAPPDATA:-C:\\Users\\Public\\AppData\\Local}" \
+  TEMP="${TEMP:-C:\\Windows\\Temp}" \
+  TMP="${TMP:-C:\\Windows\\Temp}" \
+  PATH="/c/Windows/System32:/c/Windows" \
+  QT_QUICK_BACKEND=software \
+  OMARCHY_LOOK_SCREENSHOT="$(cygpath -w "$SMOKE_PNG")" \
+  OMARCHY_LOOK_DELAY_MS=400 \
+  "$STAGE_DIR/KongMovie.exe"
+if [[ ! -s "$SMOKE_PNG" ]]; then
+  echo "error: clean-environment Windows smoke test did not render $SMOKE_PNG" >&2
+  exit 1
+fi
+echo "Clean-environment Windows smoke test passed: $(ls -lh "$SMOKE_PNG")"
 
 # 5. Create portable ZIP archive.
 ZIP_OUT="$DIST_DIR/KongMovie-${VERSION}-windows-x64.zip"
