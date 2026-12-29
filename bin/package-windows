@@ -50,7 +50,21 @@ cmake -S "$ROOT" -B "$BUILD_DIR" -G Ninja \
   -DKONGMOVIE_WINDOWS_ICO="$WIN_ICO_CMAKE"
 cmake --build "$BUILD_DIR" --parallel
 
-QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software "$BUILD_DIR/kongmovie_tests.exe" -o -,txt
+TEST_LOG="$BUILD_DIR/test.log"
+rm -f "$TEST_LOG"
+set +e
+QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software \
+  "$BUILD_DIR/kongmovie_tests.exe" -o "$(cygpath -w "$TEST_LOG"),txt"
+TEST_RC=$?
+set -e
+if [[ -f "$TEST_LOG" ]]; then
+  cat "$TEST_LOG"
+else
+  echo "error: kongmovie_tests.exe exited with $TEST_RC without creating $TEST_LOG" >&2
+fi
+if [[ $TEST_RC -ne 0 ]]; then
+  exit "$TEST_RC"
+fi
 
 # 3. Stage portable directory and deploy Qt 6 runtime + QML modules.
 STAGE_DIR="$DIST_DIR/KongMovie-windows-x64"
