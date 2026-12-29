@@ -3,6 +3,7 @@
 
 #include <QCommandLineParser>
 #include <QFileInfo>
+#include <QFileOpenEvent>
 #include <QGuiApplication>
 #include <QIcon>
 #include <QKeySequence>
@@ -41,6 +42,27 @@ bool shortcutMatches(QObject *shortcut, const QKeySequence &target) {
     }
     return false;
 }
+
+class FileOpenFilter : public QObject {
+public:
+    explicit FileOpenFilter(Backend *backend, QObject *parent = nullptr)
+        : QObject(parent), m_backend(backend) {}
+
+protected:
+    bool eventFilter(QObject *watched, QEvent *event) override {
+        if (event->type() == QEvent::FileOpen) {
+            const auto *openEv = static_cast<QFileOpenEvent *>(event);
+            const QString path = openEv->file();
+            if (m_backend && !path.isEmpty() && QFileInfo::exists(path))
+                m_backend->loadFromFile(path);
+            return true;
+        }
+        return QObject::eventFilter(watched, event);
+    }
+
+private:
+    Backend *m_backend = nullptr;
+};
 
 } // namespace
 
@@ -81,6 +103,8 @@ int main(int argc, char *argv[]) {
                                  : Screenplay::FormatStyle::Hollywood;
     Theme theme;
     Backend backend(nullptr, defaultFormat);
+    FileOpenFilter fileOpenFilter(&backend);
+    app.installEventFilter(&fileOpenFilter);
     QObject::connect(&translator, &Translator::changed, &backend, &Backend::refreshTranslations);
     QObject::connect(&app, &QCoreApplication::aboutToQuit, &backend, &Backend::flushEditorViewState);
 

@@ -396,12 +396,15 @@ QString resolveFontFamily(Screenplay::FormatStyle format) {
     };
 
     if (format == Screenplay::FormatStyle::Korean) {
-        return findInstalled({QStringLiteral("Noto Sans CJK KR"), QStringLiteral("NanumGothic"),
-                              QStringLiteral("Malgun Gothic"), QStringLiteral("Sans Serif")},
+        return findInstalled({QStringLiteral("Apple SD Gothic Neo"), QStringLiteral("Noto Sans CJK KR"),
+                              QStringLiteral("NanumGothic"), QStringLiteral("Malgun Gothic"),
+                              QStringLiteral("Sans Serif")},
                              QStringLiteral("Sans Serif"));
     }
-    return findInstalled({QStringLiteral("Courier Prime"), QStringLiteral("Liberation Mono"),
-                          QStringLiteral("Adwaita Mono"), QStringLiteral("JetBrainsMono Nerd Font")},
+    return findInstalled({QStringLiteral("Courier Prime"), QStringLiteral("Courier New"),
+                          QStringLiteral("Courier"), QStringLiteral("Liberation Mono"),
+                          QStringLiteral("Adwaita Mono"), QStringLiteral("Menlo"),
+                          QStringLiteral("JetBrainsMono Nerd Font")},
                          QStringLiteral("Monospace"));
 }
 

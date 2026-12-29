@@ -1,5 +1,6 @@
 #include "spellchecker.h"
 
+#include <QCoreApplication>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -25,8 +26,12 @@ struct DictPair {
 
 DictPair findDictionary(const QStringList &names) {
     const QString home = QDir::homePath();
+    const QString appDir = QCoreApplication::applicationDirPath();
     const QStringList dirs{
+        appDir + "/../Resources/hunspell",
         home + "/.local/share/hunspell",
+        QStringLiteral("/opt/homebrew/share/hunspell"),
+        QStringLiteral("/usr/local/share/hunspell"),
         QStringLiteral("/usr/share/hunspell"),
         QStringLiteral("/usr/share/myspell/dicts"),
         QStringLiteral("/usr/share/myspell"),
@@ -47,10 +52,19 @@ DictPair findDictionary(const QStringList &names) {
 
 QString findKiwiLibrary() {
     const QString home = QDir::homePath();
+    const QString appDir = QCoreApplication::applicationDirPath();
     const QStringList candidates{
+#ifdef Q_OS_MACOS
+        appDir + "/../Frameworks/libkiwi.dylib",
+        appDir + "/../Resources/kiwi/libkiwi.dylib",
+        home + "/.local/lib/libkiwi.dylib",
+        QStringLiteral("/opt/homebrew/lib/libkiwi.dylib"),
+        QStringLiteral("/usr/local/lib/libkiwi.dylib"),
+#else
         home + "/.local/lib/libkiwi.so",
         QStringLiteral("/usr/local/lib/libkiwi.so"),
         QStringLiteral("/usr/lib/libkiwi.so"),
+#endif
     };
     for (const QString &path : candidates) {
         if (QFileInfo::exists(path))
@@ -61,9 +75,12 @@ QString findKiwiLibrary() {
 
 QString findKiwiModelDir() {
     const QString home = QDir::homePath();
+    const QString appDir = QCoreApplication::applicationDirPath();
     const QStringList candidates{
+        appDir + "/../Resources/kiwi/models/cong/base",
         home + "/.local/share/kiwi/models/cong/base",
         home + "/.local/share/kiwi/model",
+        QStringLiteral("/opt/homebrew/share/kiwi/models/cong/base"),
         QStringLiteral("/usr/share/kiwi/models/cong/base"),
         QStringLiteral("/usr/local/share/kiwi/models/cong/base"),
     };

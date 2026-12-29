@@ -13,6 +13,7 @@
 Translator::Translator(const QString &languageFile, const QString &catalogDirectory, QObject *parent)
     : QTranslator(parent),
       m_languageFile(languageFile.isEmpty() ? QDir::homePath() + "/.config/omarchy/language" : languageFile),
+      m_defaultLanguageFile(languageFile.isEmpty()),
       m_catalogDirectory(catalogDirectory) {
     m_debounce.setSingleShot(true);
     m_debounce.setInterval(80);
@@ -129,7 +130,22 @@ void Translator::reload() {
         m_watcher.addPath(m_languageFile);
 
     // Catalogs are compiled in, so only a different language needs a reload.
-    const QString language = readLanguage(m_languageFile);
+    QString language = readLanguage(m_languageFile);
+#ifdef Q_OS_MACOS
+    if (m_defaultLanguageFile && !QFileInfo::exists(m_languageFile)) {
+        const QStringList uiLangs = QLocale::system().uiLanguages();
+        for (const QString &lang : uiLangs) {
+            if (lang.startsWith(QStringLiteral("ko"), Qt::CaseInsensitive)) {
+                language = QStringLiteral("ko");
+                break;
+            }
+            if (lang.startsWith(QStringLiteral("en"), Qt::CaseInsensitive)) {
+                language = QStringLiteral("en");
+                break;
+            }
+        }
+    }
+#endif
     if (language == this->language())
         return;
 

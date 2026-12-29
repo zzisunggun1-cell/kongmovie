@@ -1,0 +1,82 @@
+name: Build macOS Installer
+
+on:
+  push:
+    branches: [master, main]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-macos:
+    runs-on: macos-14
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Install build dependencies via Homebrew
+        run: |
+          brew update
+          brew install qt cmake pkg-config hunspell librsvg
+
+      - name: Fetch offline Korean & English Hunspell dictionaries
+        run: |
+          mkdir -p "$HOME/.local/share/hunspell"
+          curl -fsSL -o "$HOME/.local/share/hunspell/en_US.aff" \
+            "https://raw.githubusercontent.com/LibreOffice/dictionaries/master/en/en_US.aff" || true
+          curl -fsSL -o "$HOME/.local/share/hunspell/en_US.dic" \
+            "https://raw.githubusercontent.com/LibreOffice/dictionaries/master/en/en_US.dic" || true
+          KO_ZIP="$(mktemp -t ko_dic).zip"
+          if curl -fsSL -o "$KO_ZIP" \
+            "https://github.com/spellcheck-ko/hunspell-dict-ko/releases/download/0.7.94/ko-aff-dic-0.7.94.zip"; then
+            TMP_KO="$(mktemp -d)"
+            unzip -q "$KO_ZIP" -d "$TMP_KO"
+            cp -f "$TMP_KO"/ko.aff "$HOME/.local/share/hunspell/ko_KR.aff" 2>/dev/null || \
+              cp -f "$TMP_KO"/*/ko.aff "$HOME/.local/share/hunspell/ko_KR.aff" 2>/dev/null || true
+            cp -f "$TMP_KO"/ko.dic "$HOME/.local/share/hunspell/ko_KR.dic" 2>/dev/null || \
+              cp -f "$TMP_KO"/*/ko.dic "$HOME/.local/share/hunspell/ko_KR.dic" 2>/dev/null || true
+          fi
+          ls -la "$HOME/.local/share/hunspell"
+
+      - name: Fetch Kiwi macOS library & Korean spacing model
+        run: |
+          mkdir -p "$HOME/.local/lib" "$HOME/.local/share/kiwi/models/cong/base"
+          TMP_KIWI="$(mktemp -d)"
+          ARCH="$(uname -m)"
+          if curl -fsSL -o "$TMP_KIWI/kiwi_lib.tgz" \
+            "https://github.com/bab2min/Kiwi/releases/download/v0.26.0/kiwi_mac_${ARCH}_v0.26.0.tgz"; then
+            tar -xzf "$TMP_KIWI/kiwi_lib.tgz" -C "$TMP_KIWI"
+            DYLIB="$(find "$TMP_KIWI" -name 'libkiwi.dylib' -o -name 'libkiwi.*.dylib' | head -n 1 || true)"
+            if [[ -n "$DYLIB" ]]; then
+              cp -f "$DYLIB" "$HOME/.local/lib/libkiwi.dylib"
+            fi
+          fi
+          if curl -fsSL -o "$TMP_KIWI/kiwi_model.tgz" \
+            "https://github.com/bab2min/Kiwi/releases/download/v0.26.0/kiwi_model_v0.26.0_base.tgz"; then
+            tar -xzf "$TMP_KIWI/kiwi_model.tgz" -C "$TMP_KIWI"
+            MDL_DIR="$(find "$TMP_KIWI" -name 'cong.mdl' -exec dirname {} \; | head -n 1 || true)"
+            if [[ -n "$MDL_DIR" ]]; then
+              cp -R "$MDL_DIR/." "$HOME/.local/share/kiwi/models/cong/base/"
+            fi
+          fi
+          ls -la "$HOME/.local/lib" "$HOME/.local/share/kiwi/models/cong/base"
+
+      - name: Build, test, and package KongMovie .dmg
+        run: |
+          chmod +x bin/package-macos
+          ./bin/package-macos
+
+      - name: Upload macOS DMG artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: KongMovie-macos-arm64-dmg
+          path: dist/*.dmg
+          if-no-files-found: error
+
+      - name: Attach DMG to GitHub Release on tag push
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*.dmg

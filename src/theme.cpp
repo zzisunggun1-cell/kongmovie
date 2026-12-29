@@ -4,11 +4,13 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QGuiApplication>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QRegularExpression>
 #include <QSettings>
 #include <QStandardPaths>
+#include <QStyleHints>
 #include <algorithm>
 #include <cmath>
 
@@ -67,12 +69,22 @@ double luminance(const QColor &c) {
 
 Theme::Theme(const QString &directory, QObject *parent, const QString &hyprctl, const QString &hyprlandEvents)
     : QObject(parent),
-      m_directory(directory.isEmpty() ? QDir::homePath() + "/.local/state/omarchy/current" : directory) {
+      m_directory(directory.isEmpty() ? QDir::homePath() + "/.local/state/omarchy/current" : directory),
+      m_defaultDirectory(directory.isEmpty()) {
     m_debounce.setSingleShot(true);
     m_debounce.setInterval(80);
     connect(&m_watcher, &QFileSystemWatcher::directoryChanged, this, [this] { m_debounce.start(); });
     connect(&m_watcher, &QFileSystemWatcher::fileChanged, this, [this] { m_debounce.start(); });
     connect(&m_debounce, &QTimer::timeout, this, &Theme::reload);
+
+#ifdef Q_OS_MACOS
+    if (m_defaultDirectory) {
+        m_radius = 6;
+        if (auto *hints = QGuiApplication::styleHints()) {
+            connect(hints, &QStyleHints::colorSchemeChanged, this, &Theme::reload);
+        }
+    }
+#endif
 
     // Corners follow Hyprland's effective rounding, which themes and personal
     // overrides can both set, so ask hyprctl rather than reading its config.
@@ -215,7 +227,11 @@ void Theme::setThemeMode(int mode) {
 }
 
 bool Theme::usingOverridePalette() const {
-    return (m_themeMode == LightMode && !m_light) || (m_themeMode == DarkMode && m_light);
+    if (m_themeMode == LightMode && !m_light)
+        return true;
+    if (m_themeMode == DarkMode && m_light)
+        return true;
+    return m_colors.isEmpty() && m_light;
 }
 
 QColor Theme::color(const QString &key) const {
@@ -267,7 +283,13 @@ void Theme::reload() {
             m_watcher.addPath(path);
 
     const Palette palette = readThemeColors(m_directory + "/theme/colors.toml");
-    const bool light = palette.colors.isEmpty() ? false : palette.light;
+    bool light = palette.colors.isEmpty() ? false : palette.light;
+#ifdef Q_OS_MACOS
+    if (palette.colors.isEmpty() && m_defaultDirectory) {
+        if (const auto *hints = QGuiApplication::styleHints())
+            light = (hints->colorScheme() == Qt::ColorScheme::Light);
+    }
+#endif
     if (palette.colors != m_colors || light != m_light) {
         m_colors = palette.colors;
         m_light = light;

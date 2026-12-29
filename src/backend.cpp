@@ -1,6 +1,10 @@
 #include "backend.h"
 #include "hwpxexporter.h"
+#ifdef Q_OS_MACOS
+#include "macosfilepicker.h"
+#else
 #include "portalfilepicker.h"
+#endif
 
 #include <QClipboard>
 #include <QDateTime>
@@ -513,7 +517,13 @@ bool NoteModel::removeNote(const QString &id) {
 }
 
 Backend::Backend(FilePicker *picker, Screenplay::FormatStyle defaultFormat, QObject *parent)
-    : QObject(parent), m_picker(picker ? picker : new PortalFilePicker(this)), m_defaultFormat(defaultFormat) {
+    : QObject(parent),
+#ifdef Q_OS_MACOS
+      m_picker(picker ? picker : new MacOSFilePicker(this)),
+#else
+      m_picker(picker ? picker : new PortalFilePicker(this)),
+#endif
+      m_defaultFormat(defaultFormat) {
     QSettings settings("kongmovie", "kongmovie");
     m_fontSizeHollywood = std::clamp(
         settings.value("fontSizeHollywood", kDefaultHollywoodFontPt).toInt(), kMinFontPt, kMaxFontPt);

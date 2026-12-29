@@ -1,0 +1,120 @@
+#!/usr/bin/env bash
+# Builds KongMovie.app on macOS, runs the unit test suite, deploys Qt 6
+# frameworks + optional Hunspell/Kiwi assets, and creates a distributable .dmg.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+BUILD_DIR="${BUILD_DIR:-$ROOT/build-macos}"
+DIST_DIR="${DIST_DIR:-$ROOT/dist}"
+ARCH="$(uname -m)"
+VERSION="$(sed -nE 's/^project\(kongmovie VERSION ([0-9.]+).*/\1/p' "$ROOT/CMakeLists.txt")"
+VERSION="${VERSION:-1.0.0}"
+
+# Resolve Homebrew Qt6 prefix automatically if not passed in CMAKE_PREFIX_PATH.
+if [[ -z "${CMAKE_PREFIX_PATH:-}" ]]; then
+  if command -v brew >/dev/null 2>&1; then
+    QT_PREFIX="$(brew --prefix qt 2>/dev/null || brew --prefix qt@6 2>/dev/null || true)"
+    if [[ -n "$QT_PREFIX" ]]; then
+      export CMAKE_PREFIX_PATH="$QT_PREFIX"
+      export PATH="$QT_PREFIX/bin:$PATH"
+    fi
+  fi
+fi
+
+mkdir -p "$BUILD_DIR" "$DIST_DIR"
+
+# 1. Generate macOS .icns icon from share/kongmovie.svg.
+ICONSET="$BUILD_DIR/KongMovie.iconset"
+ICNS_PATH="$BUILD_DIR/KongMovie.icns"
+rm -rf "$ICONSET"
+mkdir -p "$ICONSET"
+
+render_png() {
+  local size="$1"
+  local out="$2"
+  if command -v rsvg-convert >/dev/null 2>&1; then
+    rsvg-convert -w "$size" -h "$size" "$ROOT/share/kongmovie.svg" -o "$out"
+  elif command -v qlmanage >/dev/null 2>&1; then
+    qlmanage -t -s "$size" -o "$BUILD_DIR" "$ROOT/share/kongmovie.svg" >/dev/null 2>&1
+    mv "$BUILD_DIR/kongmovie.svg.png" "$out"
+  else
+    echo "error: need rsvg-convert (brew install librsvg) to build KongMovie.icns" >&2
+    exit 1
+  fi
+}
+
+for sz in 16 32 128 256 512; do
+  render_png "$sz" "$ICONSET/icon_${sz}x${sz}.png"
+  render_png "$((sz * 2))" "$ICONSET/icon_${sz}x${sz}@2x.png"
+done
+iconutil -c icns "$ICONSET" -o "$ICNS_PATH"
+
+# 2. Configure, build Release bundle, and run tests.
+cmake -S "$ROOT" -B "$BUILD_DIR" \
+  -DCMAKE_BUILD_TYPE=Release \
+  -DKONGMOVIE_MACOS_ICNS="$ICNS_PATH"
+cmake --build "$BUILD_DIR" --parallel
+
+ctest --test-dir "$BUILD_DIR" --output-on-failure
+
+APP_BUNDLE="$BUILD_DIR/KongMovie.app"
+if [[ ! -d "$APP_BUNDLE" ]]; then
+  echo "error: expected app bundle at $APP_BUNDLE" >&2
+  exit 1
+fi
+
+# 3. Bundle Qt6 frameworks and QML modules into KongMovie.app.
+MACDEPLOYQT="$(command -v macdeployqt || command -v macdeployqt6 || true)"
+if [[ -z "$MACDEPLOYQT" ]]; then
+  echo "error: macdeployqt not found in PATH" >&2
+  exit 1
+fi
+"$MACDEPLOYQT" "$APP_BUNDLE" -qmldir="$ROOT/src" -always-overwrite
+
+# 4. Bundle offline Hunspell dictionaries & Kiwi spacing engine when present.
+RESOURCES_DIR="$APP_BUNDLE/Contents/Resources"
+FRAMEWORKS_DIR="$APP_BUNDLE/Contents/Frameworks"
+mkdir -p "$RESOURCES_DIR" "$FRAMEWORKS_DIR"
+
+HUNSPELL_SRC="${KONGMOVIE_HUNSPELL_DIR:-$HOME/.local/share/hunspell}"
+if [[ -d "$HUNSPELL_SRC" ]]; then
+  mkdir -p "$RESOURCES_DIR/hunspell"
+  for f in ko_KR.aff ko_KR.dic en_US.aff en_US.dic; do
+    if [[ -f "$HUNSPELL_SRC/$f" ]]; then
+      cp -f "$HUNSPELL_SRC/$f" "$RESOURCES_DIR/hunspell/"
+    fi
+  done
+fi
+
+KIWI_DYLIB="${KONGMOVIE_KIWI_DYLIB:-$HOME/.local/lib/libkiwi.dylib}"
+if [[ -f "$KIWI_DYLIB" ]]; then
+  cp -f "$KIWI_DYLIB" "$FRAMEWORKS_DIR/libkiwi.dylib"
+  install_name_tool -id "@rpath/libkiwi.dylib" "$FRAMEWORKS_DIR/libkiwi.dylib" || true
+fi
+
+KIWI_MODEL_SRC="${KONGMOVIE_KIWI_MODEL_DIR:-$HOME/.local/share/kiwi/models/cong/base}"
+if [[ -d "$KIWI_MODEL_SRC" ]]; then
+  mkdir -p "$RESOURCES_DIR/kiwi/models/cong/base"
+  cp -R "$KIWI_MODEL_SRC/." "$RESOURCES_DIR/kiwi/models/cong/base/"
+fi
+
+# 5. Ad-hoc sign the finished bundle (required on Apple Silicon Macs).
+codesign --force --deep --sign - "$APP_BUNDLE"
+
+# 6. Create compressed drag-to-Applications DMG.
+STAGE_DIR="$BUILD_DIR/dmg-stage"
+rm -rf "$STAGE_DIR"
+mkdir -p "$STAGE_DIR"
+cp -R "$APP_BUNDLE" "$STAGE_DIR/KongMovie.app"
+ln -s /Applications "$STAGE_DIR/Applications"
+
+DMG_OUT="$DIST_DIR/KongMovie-${VERSION}-macos-${ARCH}.dmg"
+rm -f "$DMG_OUT"
+hdiutil create \
+  -volname "KongMovie ${VERSION}" \
+  -srcfolder "$STAGE_DIR" \
+  -ov \
+  -format UDZO \
+  "$DMG_OUT"
+
+echo "Created macOS installer: $DMG_OUT"
