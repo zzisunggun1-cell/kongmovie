@@ -147,6 +147,8 @@ ApplicationWindow {
         if (actionName === "new") {
             blockList.captureViewState()
             backend.flushEditorViewState()
+            win.closeFindBar()
+            win.mode = 0
             backend.newDocument()
         } else if (actionName === "open") {
             blockList.captureViewState()
@@ -787,6 +789,18 @@ ApplicationWindow {
                                 }
                             }
                         }
+                    }
+                    ToolButton {
+                        objectName: "newBtn"
+                        leftPadding: 8
+                        rightPadding: 8
+                        focusPolicy: Qt.NoFocus
+                        text: qsTr("New")
+                        font.pixelSize: 12
+                        onClicked: win.guardUnsaved("new")
+                        ToolTip.visible: hovered
+                        ToolTip.delay: 400
+                        ToolTip.text: qsTr("New screenplay (Ctrl+N)")
                     }
                     ToolButton {
                         leftPadding: 8

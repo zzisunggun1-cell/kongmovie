@@ -2211,6 +2211,17 @@ private slots:
         // Active format at this point is Korean (toggled above with Ctrl+Shift+F).
         QCOMPARE(backend.fontSize(), 10);
 
+        // Clicking New button from Preview returns to Write mode with a clean untitled script.
+        auto *newBtn = item(window->contentItem(), "newBtn");
+        QVERIFY(newBtn);
+        QVERIFY(backend.saveToFile(savedCopyPath));
+        QVERIFY(!backend.dirty());
+        clickItem(newBtn);
+        QTRY_COMPARE(window->property("mode").toInt(), 0);
+        QVERIFY(backend.filePath().isEmpty());
+        QCOMPARE(backend.blockModel()->rowCount(), 1);
+        QVERIFY(backend.blockModel()->blocks()[0].text.isEmpty());
+
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
         QCoreApplication::removeTranslator(&translator);
     }
